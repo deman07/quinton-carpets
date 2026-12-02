@@ -406,3 +406,20 @@ footer.site .fine{
 .chosenfloor.ask .meta{font-size:.9rem; line-height:1.5}
 .chosenfloor.ask .meta b{color:var(--ink); font-size:inherit}
 .chosenfloor .askbtns{display:flex; gap:8px; flex-wrap:wrap}
+
+/* ============ reviews, three at a time (scripts/reviews.ts) ============ */
+.reviews-page{display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:20px; align-items:start}
+.reviews-page[hidden]{display:none}
+.reviews-page + .reviews-page{margin-top:20px}
+.reviews-page .quote{margin:0}
+.reviews.is-paged{touch-action:pan-y; scroll-margin-top:84px}
+.reviews-page.from-next{animation:reviews-in-next .38s cubic-bezier(.2,.7,.2,1)}
+.reviews-page.from-prev{animation:reviews-in-prev .38s cubic-bezier(.2,.7,.2,1)}
+@keyframes reviews-in-next{from{opacity:0; transform:translateX(32px)}}
+@keyframes reviews-in-prev{from{opacity:0; transform:translateX(-32px)}}
+.reviews-nav{display:flex; align-items:center; justify-content:space-between; gap:12px; margin-top:20px}
+.reviews-nav[hidden]{display:none}
+.reviews-count{margin:0; font-size:.9rem; color:var(--muted); font-variant-numeric:tabular-nums}
+.reviews-nav .btn[aria-disabled="true"]{opacity:.4; cursor:default; transform:none}
+.reviews-nav .btn[aria-disabled="true"]::after{display:none}
+@media (max-width:980px){ .reviews-page{grid-template-columns:1fr; gap:14px} }
