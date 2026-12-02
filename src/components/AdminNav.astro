@@ -1,6 +1,8 @@
 ---
 // The bar across the top of every diary page: where you are, who you
-// are, and the way out.
+// are, and the way out (Cloudflare's sign-out, see lib/server/auth.ts).
+import { SIGN_OUT_URL } from "../lib/server/auth.ts";
+
 interface Props {
   current: "diary" | "staff" | "emails";
 }
@@ -19,8 +21,8 @@ const links = [
       <a class="chip" href={l.href} aria-current={current === l.key ? "page" : undefined}>{l.label}</a>
     ))}
   </div>
-  <form method="post" action="/admin/logout/" class="who">
+  <div class="who">
     <span class="hint">{staff.name}</span>
-    <button class="btn ghost sm" type="submit">Log out</button>
-  </form>
+    <a class="btn ghost sm" href={SIGN_OUT_URL}>Sign out</a>
+  </div>
 </nav>

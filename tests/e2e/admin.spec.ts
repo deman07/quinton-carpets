@@ -1,38 +1,28 @@
 import { test, expect, type Page } from "@playwright/test";
-import { readFileSync } from "node:fs";
 import { addDaysISO, todayISO } from "../../src/lib/dates.ts";
 
 /**
- * The staff diary: the login in front of it, and the changes made
- * from it. Logs in with ADMIN_USER / ADMIN_PASSWORD from .env, which
- * make the owner's account on a fresh database.
+ * The staff diary and the changes made from it. In production the
+ * sign-in is Cloudflare Access; under `npm run dev` DEV_ADMIN_EMAIL in
+ * .env stands in for it, and must belong to an active member of staff
+ * (`npm run admin:access -- --add <email> --name <name> --owner`).
  */
-
-function cred(name: string): string {
-  if (process.env[name]) return process.env[name]!;
-  const text = readFileSync(new URL("../../.env", import.meta.url), "utf8");
-  return (new RegExp(`^\s*${name}\s*=\s*(.+)$`, "m").exec(text)?.[1] ?? "").replace(/^["']|["']$/g, "").trim();
-}
 
 async function logIn(page: Page) {
   await page.goto("/admin/");
-  await expect(page).toHaveURL(/\/admin\/login\//);
-  await page.locator("#username").fill(cred("ADMIN_USER"));
-  await page.locator("#password").fill(cred("ADMIN_PASSWORD"));
-  await page.getByRole("button", { name: "Log in" }).click();
   await expect(page.getByRole("heading", { name: "The diary" })).toBeVisible();
 }
 
-test("the diary is behind a login, and a wrong password is refused", async ({ page, request }) => {
-  const res = await request.get("/admin/", { maxRedirects: 0 });
-  expect(res.status()).toBe(303);
-  expect((await request.post("/api/admin/bookings/QC-0101-AAAA", { data: {} })).status()).toBe(401);
+test("the diary opens for the signed-in member of staff, and refuses other sites", async ({ page, request }) => {
+  await logIn(page);
+  await expect(page.getByRole("link", { name: "Sign out" })).toHaveAttribute("href", "/cdn-cgi/access/logout");
 
-  await page.goto("/admin/login/");
-  await page.locator("#username").fill(cred("ADMIN_USER"));
-  await page.locator("#password").fill("not the password");
-  await page.getByRole("button", { name: "Log in" }).click();
-  await expect(page.getByRole("alert")).toContainText("don't match");
+  // A change posted from another site is refused before anything else.
+  const res = await request.post("/api/admin/bookings/QC-0101-AAAA", {
+    data: {},
+    headers: { origin: "https://evil.example" },
+  });
+  expect(res.status()).toBe(403);
 });
 
 test("find a booking, note it, move it and cancel it", async ({ page, request }) => {

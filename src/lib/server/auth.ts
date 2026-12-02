@@ -1,33 +1,26 @@
 /**
- * Staff logins for the diary.
+ * Staff sign-in for the diary: Cloudflare Access.
  *
- * Each person has their own account in the `staff` table, with the
- * password stored as an scrypt hash. Logging in sets one cookie: a
- * random token, of which only a SHA-256 hash is kept in
- * `staff_sessions`. Neither table holds anything that would let
- * somebody with a copy of it log in.
+ * Cloudflare Access sits in front of /admin and /api/admin. Somebody
+ * types their email, Cloudflare emails them a one-time code, and only
+ * the emails on the Access list get through (scripts/admin-access.mjs
+ * keeps that list in step with the staff table). There are no
+ * passwords on this site.
  *
- * The very first account is made from ADMIN_USER and ADMIN_PASSWORD in
- * the environment, the first time somebody logs in with them while
- * the staff table is empty. After that those variables do nothing,
- * and people are added on the diary's Staff page.
+ * Every request Cloudflare lets through carries a token it has signed
+ * (the Cf-Access-Jwt-Assertion header). The site checks that signature
+ * against Cloudflare's public keys, so the token cannot be forged by
+ * somebody who reaches the server some other way, and the email in it
+ * must belong to an active member of staff.
+ *
+ * Without CF_ACCESS_TEAM_DOMAIN and CF_ACCESS_AUD nobody gets in.
+ * In development (`npm run dev`) DEV_ADMIN_EMAIL stands in for the
+ * Cloudflare sign-in; a built site ignores it.
  */
 
-import { randomBytes, scrypt as scryptCb, timingSafeEqual, createHash } from "node:crypto";
-import { promisify } from "node:util";
-import { db } from "./db.ts";
-import { getEnv } from "./env.ts";
-
-const scrypt = promisify(scryptCb) as (
-  password: string,
-  salt: Buffer,
-  keylen: number,
-  options: { N: number; r: number; p: number; maxmem: number },
-) => Promise<Buffer>;
-
-export const SESSION_COOKIE = "qc_staff";
-/** A fortnight: long enough not to nag a phone at the counter. */
-export const SESSION_DAYS = 14;
+import { createRemoteJWKSet, jwtVerify, type JWTVerifyGetKey } from "jose";
+import { randomBytes } from "node:crypto";
+import { db, envVar } from "./db.ts";
 
 export type Role = "owner" | "staff";
 
@@ -35,160 +28,79 @@ export interface Staff {
   id: number;
   username: string;
   name: string;
+  email: string;
   role: Role;
   calendar_token: string;
 }
 
-// N=2^15 is OWASP's floor for scrypt and takes about 50ms , slow for
-// somebody guessing, unnoticeable for somebody logging in.
-const N = 32768;
-const R = 8;
-const P = 1;
-const KEYLEN = 32;
-const MAXMEM = 64 * 1024 * 1024;
+/** Where signing out happens: Cloudflare ends its own session there. */
+export const SIGN_OUT_URL = "/cdn-cgi/access/logout";
 
-export async function hashPassword(password: string): Promise<string> {
-  const salt = randomBytes(16);
-  const key = await scrypt(password.normalize("NFKC"), salt, KEYLEN, { N, r: R, p: P, maxmem: MAXMEM });
-  return `scrypt$${N}$${R}$${P}$${salt.toString("base64")}$${key.toString("base64")}`;
-}
-
-export async function verifyPassword(password: string, stored: string): Promise<boolean> {
-  const parts = stored.split("$");
-  if (parts.length !== 6 || parts[0] !== "scrypt") return false;
-  const [, n, r, p, salt, hash] = parts;
-  const expected = Buffer.from(hash!, "base64");
-  const key = await scrypt(password.normalize("NFKC"), Buffer.from(salt!, "base64"), expected.length, {
-    N: Number(n),
-    r: Number(r),
-    p: Number(p),
-    maxmem: MAXMEM,
-  });
-  return key.length === expected.length && timingSafeEqual(key, expected);
-}
-
-/** Strings compared in constant time, for the environment fallback. */
-function sameString(a: string, b: string): boolean {
-  const x = Buffer.from(a);
-  const y = Buffer.from(b);
-  return x.length === y.length && timingSafeEqual(x, y);
-}
-
-const sha256 = (s: string) => createHash("sha256").update(s).digest("hex");
 export const newToken = (bytes = 32) => randomBytes(bytes).toString("base64url");
 
-/** What a password must be. Long beats clever. */
-export function passwordProblem(password: string): string | null {
-  if (password.length < 10) return "Use at least 10 characters.";
-  if (password.length > 200) return "That's longer than it needs to be , 200 characters at most.";
-  return null;
-}
-
-export const USERNAME_RE = /^[a-z0-9._-]{2,40}$/;
+export const normaliseEmail = (email: string) => email.trim().toLowerCase();
+export const EMAIL_RE = /^[^\s@<>"]+@[^\s@<>"]+\.[^\s@<>"]+$/;
 
 /**
- * Checks a username and password. Returns the staff member, or null.
- *
- * A wrong username still costs one scrypt, so the time taken does not
- * say whether the account exists.
+ * The email a Cloudflare Access token was issued to, if Cloudflare
+ * really signed it for this application and it has not expired.
  */
-export async function checkLogin(usernameRaw: string, password: string): Promise<Staff | null> {
-  const username = usernameRaw.trim().toLowerCase();
-  const row = await db
-    .prepare(
-      `SELECT id, username, name, role, calendar_token, password_hash
-         FROM staff WHERE username = ?1 AND active`,
-    )
-    .bind(username)
-    .first<Staff & { password_hash: string }>();
-
-  if (row) {
-    if (!(await verifyPassword(password, row.password_hash))) return null;
-    const { password_hash: _, ...staff } = row;
-    return staff;
-  }
-
-  await hashPassword(password); // the same cost as a real check
-  return bootstrapOwner(username, password);
-}
-
-/**
- * The first login. While nobody is in the staff table, ADMIN_USER and
- * ADMIN_PASSWORD make the owner's account. Once anybody exists this
- * does nothing, so the environment variables cannot be used as a
- * back door later.
- */
-async function bootstrapOwner(username: string, password: string): Promise<Staff | null> {
-  const env = getEnv();
-  if (!env.ADMIN_USER || !env.ADMIN_PASSWORD) return null;
-  if (!sameString(username, env.ADMIN_USER.trim().toLowerCase())) return null;
-  if (!sameString(password, env.ADMIN_PASSWORD)) return null;
-  if (!USERNAME_RE.test(username)) return null;
-
-  const hash = await hashPassword(password);
-  // Only inserts while the table is empty, so two people doing this at
-  // once cannot make two owners.
-  return db
-    .prepare(
-      `INSERT INTO staff (username, name, password_hash, role, calendar_token, created_at)
-       SELECT ?1, ?2, ?3, 'owner', ?4, ?5
-        WHERE NOT EXISTS (SELECT 1 FROM staff)
-       RETURNING id, username, name, role, calendar_token`,
-    )
-    .bind(username, "Owner", hash, newToken(24), new Date().toISOString())
-    .first<Staff>();
-}
-
-/** Starts a session and returns the cookie's value. */
-export async function createSession(staffId: number, now = new Date()): Promise<string> {
-  const token = newToken();
-  const expires = new Date(now.getTime() + SESSION_DAYS * 86_400_000);
-  await db
-    .prepare(
-      `INSERT INTO staff_sessions (token_hash, staff_id, expires_at, created_at) VALUES (?1, ?2, ?3, ?4)`,
-    )
-    .bind(sha256(token), staffId, expires.toISOString(), now.toISOString())
-    .run();
-  // Tidy up this person's expired sessions while we are here.
-  await db
-    .prepare(`DELETE FROM staff_sessions WHERE staff_id = ?1 AND expires_at < ?2`)
-    .bind(staffId, now.toISOString())
-    .run();
-  return token;
-}
-
-/** The staff member a session cookie belongs to, if it is still good. */
-export async function staffForToken(token: string | undefined, now = new Date()): Promise<Staff | null> {
-  if (!token || token.length > 100) return null;
+export async function accessEmail(
+  token: string,
+  keys: JWTVerifyGetKey,
+  team: string,
+  aud: string,
+): Promise<string | null> {
   try {
-    return await db
-      .prepare(
-        `SELECT s.id, s.username, s.name, s.role, s.calendar_token
-           FROM staff_sessions x JOIN staff s ON s.id = x.staff_id
-          WHERE x.token_hash = ?1 AND x.expires_at > ?2 AND s.active`,
-      )
-      .bind(sha256(token), now.toISOString())
-      .first<Staff>();
-  } catch (err) {
-    console.error("session lookup failed", err);
+    const { payload } = await jwtVerify(token, keys, {
+      issuer: `https://${team}`,
+      audience: aud,
+      algorithms: ["RS256"],
+    });
+    return typeof payload.email === "string" && payload.email ? normaliseEmail(payload.email) : null;
+  } catch {
     return null;
   }
 }
 
-export async function endSession(token: string | undefined): Promise<void> {
-  if (!token) return;
-  await db.prepare(`DELETE FROM staff_sessions WHERE token_hash = ?1`).bind(sha256(token)).run();
+let cloudflareKeys: JWTVerifyGetKey | null = null;
+
+/** Who Cloudflare says is signed in, or null. */
+export async function signedInEmail(request: Request): Promise<string | null> {
+  if (import.meta.env.DEV) {
+    const dev = envVar("DEV_ADMIN_EMAIL");
+    return dev ? normaliseEmail(dev) : null;
+  }
+  const team = envVar("CF_ACCESS_TEAM_DOMAIN");
+  const aud = envVar("CF_ACCESS_AUD");
+  const token = request.headers.get("cf-access-jwt-assertion");
+  if (!team || !aud || !token) return null;
+  cloudflareKeys ??= createRemoteJWKSet(new URL(`https://${team}/cdn-cgi/access/certs`));
+  return accessEmail(token, cloudflareKeys, team, aud);
 }
 
-/** Logs somebody out everywhere , after a password change, or when they leave. */
-export async function endAllSessions(staffId: number): Promise<void> {
-  await db.prepare(`DELETE FROM staff_sessions WHERE staff_id = ?1`).bind(staffId).run();
+/** The active member of staff with this email, or null. */
+export async function staffByEmail(email: string): Promise<Staff | null> {
+  try {
+    return await db
+      .prepare(
+        `SELECT id, username, name, email, role, calendar_token
+           FROM staff WHERE lower(email) = ?1 AND active`,
+      )
+      .bind(normaliseEmail(email))
+      .first<Staff>();
+  } catch (err) {
+    console.error("staff lookup failed", err);
+    return null;
+  }
 }
 
-export const cookieOptions = (secure: boolean) => ({
-  path: "/",
-  httpOnly: true,
-  secure,
-  sameSite: "lax" as const,
-  maxAge: SESSION_DAYS * 86_400,
-});
+/**
+ * A username for somebody added by email: the part before the @,
+ * tidied to the allowed characters. The diary shows names, so this is
+ * only an internal handle; the caller makes it unique.
+ */
+export function usernameFor(email: string): string {
+  const base = normaliseEmail(email).split("@")[0]!.replace(/[^a-z0-9._-]/g, "").slice(0, 32);
+  return base.length >= 2 ? base : `staff${base}`;
+}

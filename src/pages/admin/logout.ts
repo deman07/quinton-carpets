@@ -1,15 +1,12 @@
 /**
- * POST /admin/logout/ , ends this browser's session.
- * A POST, so a link on another site cannot log somebody out.
+ * /admin/logout/ , the sign-in is Cloudflare's, so signing out is too.
+ * Kept so old links and forms still work.
  */
-
 import type { APIRoute } from "astro";
-import { endSession, SESSION_COOKIE } from "../../lib/server/auth.ts";
+import { SIGN_OUT_URL } from "../../lib/server/auth.ts";
 
 export const prerender = false;
 
-export const POST: APIRoute = async ({ cookies, redirect }) => {
-  await endSession(cookies.get(SESSION_COOKIE)?.value);
-  cookies.delete(SESSION_COOKIE, { path: "/" });
-  return redirect("/admin/login/", 303);
-};
+const out: APIRoute = ({ redirect }) => redirect(SIGN_OUT_URL, 303);
+export const GET = out;
+export const POST = out;

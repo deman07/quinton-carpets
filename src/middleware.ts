@@ -3,10 +3,11 @@
  * here (OLD_PAGES below), then three jobs, in order.
  *
  * 1. The diary is staff only. Every /admin/ page and /api/admin/
- *    endpoint needs a logged-in staff member (see lib/server/auth.ts),
- *    who is put on Astro.locals.staff for the page to use. A page
- *    gets sent to the login screen; an endpoint gets a 401. Anything
- *    that changes something must also come from this site's own pages.
+ *    endpoint needs a member of staff signed in through Cloudflare
+ *    Access (see lib/server/auth.ts), who is put on Astro.locals.staff
+ *    for the page to use. Anybody else gets a 403 page, or a 401 from
+ *    an endpoint. Anything that changes something must also come from
+ *    this site's own pages.
  *
  * 2. Marks the public pages as shareable for a minute.
  *
@@ -29,7 +30,7 @@
  */
 
 import { defineMiddleware } from "astro:middleware";
-import { SESSION_COOKIE, staffForToken } from "./lib/server/auth.ts";
+import { signedInEmail, staffByEmail, SIGN_OUT_URL } from "./lib/server/auth.ts";
 
 const SHARED = "public, max-age=0, s-maxage=60, stale-while-revalidate=86400";
 
@@ -76,7 +77,21 @@ function withHeaders(response: Response, path: string): Response {
 
 const STAFF_PAGE = /^\/admin(\/|$)/;
 const STAFF_API = /^\/api\/admin\//;
-const OPEN = /^\/admin\/login\/?$/;
+
+const escapeHtml = (s: string) =>
+  s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
+
+/** The page somebody sees when they reach the diary but may not use it. */
+function refusedPage(email: string | null): Response {
+  const why = email
+    ? `You're signed in as <strong>${escapeHtml(email)}</strong>, which isn't on the diary's staff list. Ask the owner to add you.`
+    : "The diary can only be opened through the Cloudflare sign-in. Open https://www.quintoncarpets.com/admin/ to sign in.";
+  const html = `<!doctype html><html lang="en-GB"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>Not allowed , Quinton Carpets diary</title></head><body style="font:16px/1.5 system-ui,sans-serif;max-width:34rem;margin:12vh auto;padding:0 20px;color:#1d1d1b"><h1 style="font-size:1.4rem">You can't open the diary</h1><p>${why}</p><p><a href="${SIGN_OUT_URL}">Sign out</a> to use a different email.</p></body></html>`;
+  return new Response(html, {
+    status: 403,
+    headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" },
+  });
+}
 
 /** www.quintoncarpets.com is the one address; the bare domain sends people there. */
 const CANONICAL = new URL(import.meta.env.SITE);
@@ -129,11 +144,11 @@ async function handle(
   const isPage = STAFF_PAGE.test(path);
   const isApi = STAFF_API.test(path);
 
-  if ((isPage || isApi) && !OPEN.test(path)) {
+  if (isPage || isApi) {
     const noStore = { "cache-control": "no-store", "x-robots-tag": "noindex, nofollow" };
 
-    // A form or fetch from another site riding on the cookie. SameSite
-    // already stops most of it; this stops the rest.
+    // A form or fetch from another site riding on the sign-in cookie.
+    // SameSite already stops most of it; this stops the rest.
     if (context.request.method !== "GET" && context.request.method !== "HEAD") {
       const origin = context.request.headers.get("origin");
       if (origin && origin !== context.url.origin) {
@@ -141,16 +156,16 @@ async function handle(
       }
     }
 
-    const staff = await staffForToken(context.cookies.get(SESSION_COOKIE)?.value);
+    const email = await signedInEmail(context.request);
+    const staff = email ? await staffByEmail(email) : null;
     if (!staff) {
       if (isApi) {
-        return new Response(JSON.stringify({ error: "Please log in again." }), {
+        return new Response(JSON.stringify({ error: "Please sign in again." }), {
           status: 401,
           headers: { "content-type": "application/json; charset=utf-8", ...noStore },
         });
       }
-      const back = encodeURIComponent(path + context.url.search);
-      return context.redirect(`/admin/login/?next=${back}`, 303);
+      return refusedPage(email);
     }
     context.locals.staff = staff;
   }

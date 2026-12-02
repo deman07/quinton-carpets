@@ -188,24 +188,31 @@ CREATE TABLE IF NOT EXISTS settings (
 );
 
 -- ---------------------------------------------------------------
--- The staff who can open the diary. Each person has their own login,
--- so the activity log can say who did what, and somebody leaving is
--- one switch rather than a new password for everyone.
+-- The staff who can open the diary. Each person signs in with their
+-- own email (through Cloudflare Access), so the activity log can say
+-- who did what, and somebody leaving is one switch.
 --
--- The first account is made by logging in with ADMIN_USER and
--- ADMIN_PASSWORD from the environment while this table is empty;
--- after that, people are added on the diary's Staff page.
+-- The first account is made with `npm run admin:access -- --add
+-- <email> --name <name> --owner`; after that, people are added on the
+-- diary's Staff page.
 -- ---------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS staff (
   id             SERIAL PRIMARY KEY,
   username       TEXT NOT NULL UNIQUE CHECK (username ~ '^[a-z0-9._-]{2,40}$'),
   name           TEXT NOT NULL,
-  password_hash  TEXT NOT NULL,            -- scrypt$N$r$p$salt$hash, never the password
+  password_hash  TEXT,                     -- unused since December 2026: staff sign in through Cloudflare Access
   role           TEXT NOT NULL DEFAULT 'staff' CHECK (role IN ('owner','staff')),
   active         BOOLEAN NOT NULL DEFAULT true,
   calendar_token TEXT NOT NULL UNIQUE,     -- the secret in their calendar feed's URL
   created_at     TEXT NOT NULL
 );
+
+-- Staff sign in through Cloudflare Access (December 2026): a one-time code
+-- to their email, matched here. No passwords; password_hash and
+-- staff_sessions below are left over from the old login and unused.
+ALTER TABLE staff ADD COLUMN IF NOT EXISTS email TEXT;
+ALTER TABLE staff ALTER COLUMN password_hash DROP NOT NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS staff_by_email ON staff (lower(email));
 
 -- A logged-in browser. Only a hash of the cookie is kept, so a copy of
 -- this table cannot be used to log in.

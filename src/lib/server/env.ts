@@ -17,12 +17,6 @@ export interface Env {
   SHOP_EMAIL?: string;
   /** Verified sender on the shop's own domain. */
   MAIL_FROM?: string;
-  /**
-   * The first owner's login for /admin/. Used once, while the staff
-   * table is empty, to make that account; ignored after that.
-   */
-  ADMIN_USER?: string;
-  ADMIN_PASSWORD?: string;
   /** scripts/start.mjs sends this as a bearer token to /api/cron/daily. */
   CRON_SECRET?: string;
 }
@@ -31,8 +25,6 @@ export const getEnv = (): Env => ({
   RESEND_API_KEY: envVar("RESEND_API_KEY"),
   SHOP_EMAIL: envVar("SHOP_EMAIL"),
   MAIL_FROM: envVar("MAIL_FROM"),
-  ADMIN_USER: envVar("ADMIN_USER"),
-  ADMIN_PASSWORD: envVar("ADMIN_PASSWORD"),
   CRON_SECRET: envVar("CRON_SECRET"),
 });
 

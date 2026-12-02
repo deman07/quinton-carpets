@@ -17,11 +17,13 @@
     "test:watch": "vitest",
     "test:e2e": "playwright test",
     "check": "astro check",
-    "db:setup": "node scripts/db-setup.mjs"
+    "db:setup": "node scripts/db-setup.mjs",
+    "admin:access": "node scripts/admin-access.mjs"
   },
   "dependencies": {
     "@astrojs/node": "^11.1.14",
     "astro": "^7.3.5",
+    "jose": "^6.2.19",
     "postgres": "^3.4.9",
     "sharp": "^0.35.6"
   },

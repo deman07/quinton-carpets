@@ -65,15 +65,15 @@ src/
     ranges.ts            the shape of a range, and the filters over a list of them
     server/              the database, validation, email and secrets — server only
       catalogue.ts       reads the ranges, rates and settings, cached for 30 seconds
-      auth.ts            staff logins: scrypt passwords, sessions in the database
+      auth.ts            staff sign-in: checks Cloudflare Access's signed token, finds the staff member
       diary.ts           reading the diary, and every change staff make to a booking
       email.ts           sends the emails through Resend
     email-templates.ts   what every email says, as HTML and plain text
-  middleware.ts          the diary login, redirects, the security headers, and page caching
+  middleware.ts          the diary sign-in check, redirects, security headers, page caching
   pages/
     api/                 the booking and code endpoints
     booking/[ref].astro  a customer looking up their own booking
-    admin/               the staff diary: login, diary, staff, email previews
+    admin/               the staff diary: diary, staff, email previews
     api/admin/           every change the diary makes to a booking
     api/cron/daily.ts    the day-before reminders, run daily by scripts/start.mjs
   scripts/               the browser: motion, the estimator, the booking island
@@ -99,7 +99,7 @@ Rule), it can answer for a minute at a time. Four routes are never cached:
 |---|---|
 | `/book/` | "today" has to be today, and it shows which windows are already full |
 | `/booking/[ref]/` | a customer's own booking |
-| `/admin/` | the diary, behind the staff login |
+| `/admin/` | the diary, behind the Cloudflare sign-in |
 | `/api/*` | answers per request |
 
 `/ranges/` is cached per URL, so `?material=carpet` is cached separately from the full list and
@@ -173,8 +173,8 @@ Variables on the web service (Railway → web → Variables):
 | Variable | Required | What it is |
 |---|---|---|
 | `DATABASE_URL` | yes | the Supabase **pooler** connection string |
-| `ADMIN_USER` | first time | the owner's username, lower case; makes the first account, then does nothing |
-| `ADMIN_PASSWORD` | first time | the owner's first password; change it on the Staff page afterwards |
+| `CF_ACCESS_TEAM_DOMAIN` | yes | the Cloudflare Access team, `polished-rain-ba59.cloudflareaccess.com` |
+| `CF_ACCESS_AUD` | yes | the diary's Access application tag; `npm run admin:access` prints both |
 | `CRON_SECRET` | yes | any long random string; without it the daily job is off |
 | `RESEND_API_KEY` | no | sends every email. **Not set yet**, so no emails go out |
 | `SHOP_EMAIL` | no | where the shop's copy goes, unless `shop_email` in `settings` is filled in |
@@ -208,10 +208,21 @@ a new one needs adding there as well as in Railway → web → Settings → Netw
 
 ### The diary
 
-`/admin/` needs a login. Each member of staff has their own, kept in the `staff` table with the
-password as an scrypt hash. The very first login, while that table is empty, uses `ADMIN_USER`
-and `ADMIN_PASSWORD` and makes the owner's account; after that the owner adds, resets and
-switches off people on **Staff**, and those two variables do nothing.
+`/admin/` is behind **Cloudflare Access**: you type your email, Cloudflare emails a one-time
+code, and only emails on its list get through. There are no passwords. The site then checks the
+token Cloudflare signed for that sign-in (`lib/server/auth.ts`), so `/admin` cannot be opened by
+going round Cloudflare, and the email must belong to an active member of the `staff` table. A
+sign-in lasts a fortnight; **Sign out** ends it.
+
+The `staff` table is the list of who may sign in. The owner adds people by email, makes them
+owners and switches them off on **Staff**. Someone switched off is refused at once. Someone new
+also has to go on Cloudflare's list: run `npm run admin:access`, which copies every active
+staff email to the Access application ("Quinton Carpets diary" in Cloudflare Zero Trust). On a
+fresh database, make the first owner with
+`npm run admin:access -- --add <email> --name "<name>" --owner`.
+
+Under `npm run dev` there is no Cloudflare in front, so `DEV_ADMIN_EMAIL` in `.env` stands in for
+the sign-in. A built site ignores it.
 
 From the diary staff can search every booking (name, phone, postcode, email or reference), look
 at a day, a week, everything ahead or the past, change the status, keep shop notes the customer
@@ -238,7 +249,7 @@ button:
 | Thank you | staff mark it fitted and say yes, or press the button afterwards |
 
 The daily job (`/api/cron/daily`, run at 15:00 UTC by `scripts/start.mjs`) sends the reminders and clears out
-old rate-limit rows and expired logins. Using the database every day also helps keep a free
+old rate-limit rows. Using the database every day also helps keep a free
 Supabase project from pausing.
 
 Without `RESEND_API_KEY` the site still works — bookings save and the customer still gets their
