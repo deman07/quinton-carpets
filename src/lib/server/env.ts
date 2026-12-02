@@ -1,7 +1,7 @@
 /**
  * Secrets and the small helpers every API route needs.
  *
- * The site runs on Vercel's Node runtime, so configuration is plain
+ * The site runs as a Node server on Railway, so configuration is plain
  * environment variables: process.env in production, the .env file in
  * development. The database itself lives in db.ts.
  *
@@ -9,7 +9,6 @@
  */
 
 import { db, envVar } from "./db.ts";
-import { waitUntil as vercelWaitUntil } from "@vercel/functions";
 
 export interface Env {
   /** Resend API key. Without it the booking still saves; only the mail is skipped. */
@@ -24,7 +23,7 @@ export interface Env {
    */
   ADMIN_USER?: string;
   ADMIN_PASSWORD?: string;
-  /** Vercel Cron sends this as a bearer token to /api/cron/daily. */
+  /** scripts/start.mjs sends this as a bearer token to /api/cron/daily. */
   CRON_SECRET?: string;
 }
 
@@ -43,24 +42,31 @@ export const json = (body: unknown, status = 200, headers: HeadersInit = {}) =>
     headers: { "content-type": "application/json; charset=utf-8", ...headers },
   });
 
+/**
+ * The visitor's address, for the rate limits.
+ *
+ * Requests reach Railway through Cloudflare, so the address Railway
+ * sees is one of Cloudflare's, shared by thousands of visitors.
+ * Cloudflare puts the real one in cf-connecting-ip, overwriting any a
+ * visitor sends. Without Cloudflare in front (the railway.app address,
+ * or local runs) Railway's own x-real-ip is the visitor. Someone who
+ * goes round Cloudflare could fake cf-connecting-ip, which gets them
+ * past a rate limit and nothing more.
+ */
 export const clientIp = (request: Request) =>
+  request.headers.get("cf-connecting-ip") ??
   request.headers.get("x-real-ip") ??
   request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ??
   "unknown";
 
 /**
  * Work that must not hold up the response , the confirmation emails,
- * the referral tally. On Vercel the platform keeps the function alive
- * for it; anywhere else (astro dev, the test run) there is nothing to
- * defer to, so the promise simply runs and its rejection is caught.
+ * the referral tally. The server is long-lived, so the promise simply
+ * carries on after the response has gone; its rejection is caught so
+ * a failed email can never take the server down.
  */
 export function after(promise: Promise<unknown>): void {
-  const swallowed = promise.catch((e: unknown) => console.error("deferred work failed", e));
-  try {
-    vercelWaitUntil(swallowed);
-  } catch {
-    void swallowed;
-  }
+  void promise.catch((e: unknown) => console.error("deferred work failed", e));
 }
 
 /**

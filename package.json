@@ -3,9 +3,14 @@
   "version": "1.0.0",
   "private": true,
   "type": "module",
+  "engines": {
+    "node": ">=22.12.0"
+  },
   "scripts": {
     "dev": "astro dev",
     "build": "astro build",
+    "start": "node scripts/start.mjs",
+    "deploy": "node scripts/deploy.mjs",
     "preview": "astro preview",
     "astro": "astro",
     "test": "vitest run",
@@ -15,10 +20,10 @@
     "db:setup": "node scripts/db-setup.mjs"
   },
   "dependencies": {
-    "@astrojs/vercel": "^11.0.11",
-    "@vercel/functions": "^3.9.7",
+    "@astrojs/node": "^11.1.14",
     "astro": "^7.3.5",
-    "postgres": "^3.4.9"
+    "postgres": "^3.4.9",
+    "sharp": "^0.35.6"
   },
   "devDependencies": {
     "@astrojs/check": "^0.9.10",
@@ -30,10 +35,5 @@
     "typescript": "^5.9.2",
     "vite": "^8.3.1",
     "vitest": "^5.0.2"
-  },
-  "overrides": {
-    "@vercel/routing-utils": {
-      "path-to-regexp": "^6.3.0"
-    }
   }
 }

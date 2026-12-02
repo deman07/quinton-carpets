@@ -168,7 +168,7 @@ CREATE TABLE IF NOT EXISTS rates (
 CREATE TABLE IF NOT EXISTS settings (
   id            INTEGER PRIMARY KEY DEFAULT 1 CHECK (id = 1),
   -- The live domain, for canonical links, the sitemap and sharing.
-  site_url      TEXT NOT NULL DEFAULT 'https://www.quintoncarpets.co.uk'
+  site_url      TEXT NOT NULL DEFAULT 'https://www.quintoncarpets.com'
                 CHECK (site_url ~ '^https://[a-z0-9.-]+$'),
   -- Where the shop's copy of each booking goes, and who it is from.
   -- Empty means the SHOP_EMAIL / MAIL_FROM environment variables.

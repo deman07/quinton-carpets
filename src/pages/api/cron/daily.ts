@@ -1,5 +1,6 @@
 /**
- * GET /api/cron/daily , run once a day by Vercel Cron (vercel.json).
+ * GET /api/cron/daily , run once a day by the server itself
+ * (scripts/start.mjs, at 15:00 UTC).
  *
  *  1. Emails tomorrow's customers a reminder. Each booking is claimed
  *     (reminded_at set) before its email goes, so a retry or a second
@@ -10,8 +11,8 @@
  * Supabase's free plan helps stop the project being paused for being
  * idle.
  *
- * Vercel sends "Authorization: Bearer <CRON_SECRET>" when CRON_SECRET
- * is set on the project. Without the secret, nobody can run it.
+ * The caller sends "Authorization: Bearer <CRON_SECRET>". Without the
+ * secret, nobody can run it.
  */
 
 import type { APIRoute } from "astro";

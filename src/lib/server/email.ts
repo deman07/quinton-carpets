@@ -43,7 +43,7 @@ async function config(): Promise<MailConfig> {
   const s = await getSettings();
   return {
     apiKey: env.RESEND_API_KEY,
-    from: s.mailFrom ?? env.MAIL_FROM ?? "Quinton Carpets <bookings@quintoncarpets.co.uk>",
+    from: s.mailFrom ?? env.MAIL_FROM ?? "Quinton Carpets <bookings@quintoncarpets.com>",
     shop: s.shopEmail ?? env.SHOP_EMAIL ?? BUSINESS.email,
     siteUrl: s.siteUrl,
   };

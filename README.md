@@ -2,7 +2,7 @@
 
 The production website for Quinton Carpets, 589–613 Hagley Road West, Birmingham B32 1BY.
 
-Astro 5 · Tailwind 4 · TypeScript · Vercel + Supabase (Postgres).
+Astro 7 · Tailwind 4 · TypeScript · Railway (Node) behind Cloudflare + Supabase (Postgres).
 
 ---
 
@@ -27,17 +27,16 @@ npm run dev            # http://localhost:4321 — the whole site, database incl
 ```
 
 Every page reads the database — the ranges, the rates and the settings live there — so the
-site needs `DATABASE_URL` to run at all, locally as much as on Vercel.
+site needs `DATABASE_URL` to run at all, locally as much as on Railway.
 
 A free Supabase project **pauses after a week without traffic**, and a paused one answers every
 connection with `tenant/user … not found`. Restore it from the Supabase dashboard and it comes
 back as it was.
 
 **Use the pooler connection string**, not the direct one — Supabase dashboard → Connect →
-Connection string → Transaction pooler, on port 6543. Serverless functions open and drop
-connections constantly, and the pooler is what stops that exhausting the database. The client
-in `src/lib/server/db.ts` sets `prepare: false` for the same reason: the pooler runs in
-transaction mode and cannot hold a prepared statement between queries.
+Connection string → Transaction pooler, on port 6543. It keeps the number of connections to
+the database low. The client in `src/lib/server/db.ts` sets `prepare: false` because the
+pooler runs in transaction mode and cannot hold a prepared statement between queries.
 
 ### Tests
 
@@ -70,14 +69,17 @@ src/
       diary.ts           reading the diary, and every change staff make to a booking
       email.ts           sends the emails through Resend
     email-templates.ts   what every email says, as HTML and plain text
-  middleware.ts          lets Vercel's CDN hold the public pages for a minute
+  middleware.ts          the diary login, redirects, the security headers, and page caching
   pages/
     api/                 the booking and code endpoints
     booking/[ref].astro  a customer looking up their own booking
     admin/               the staff diary: login, diary, staff, email previews
     api/admin/           every change the diary makes to a booking
-    api/cron/daily.ts    the day-before reminders, run by Vercel Cron
+    api/cron/daily.ts    the day-before reminders, run daily by scripts/start.mjs
   scripts/               the browser: motion, the estimator, the booking island
+scripts/start.mjs        `npm start`: runs the built server and its daily job (what Railway runs)
+scripts/deploy.mjs       `npm run deploy`: sends this folder to Railway
+railway.json             how Railway builds, starts and health-checks the site
   styles/                the design system, split by concern
 public/ranges/, site/    the placeholder photographs the database points at
 schema.sql, seed.sql     the tables, and the placeholder content they start with
@@ -87,10 +89,11 @@ reference/prototype.html the approved prototype, kept as a test fixture only
 ### Every page is rendered on demand
 
 The shop's content lives in the database, so no page is built ahead of time — a prebuilt page
-would show yesterday's prices until the next deploy. Instead `src/middleware.ts` gives every
-public page `s-maxage=60, stale-while-revalidate`: Vercel's CDN answers almost every request,
-goes back to the function at most once a minute per URL, and keeps serving the last copy while
-it does. Four routes are never cached:
+would show yesterday's prices until the next deploy. The server keeps its own copy of the
+ranges, rates and settings for thirty seconds (`lib/server/catalogue.ts`), so a busy page costs
+one query every thirty seconds, not one per visitor. `src/middleware.ts` also marks every public
+page `s-maxage=60, stale-while-revalidate`, so if Cloudflare is ever told to cache HTML (a Cache
+Rule), it can answer for a minute at a time. Four routes are never cached:
 
 | Route | Why |
 |---|---|
@@ -103,7 +106,8 @@ it does. Four routes are never cached:
 the filter still works with JavaScript off.
 
 **On the database layer.** The site was first built for Cloudflare Pages and D1, as the brief
-asked, and later moved to Vercel and Supabase. The thirteen SQL statements were not rewritten:
+asked, later moved to Vercel and Supabase, and then from Vercel to Railway. The thirteen SQL
+statements were not rewritten:
 `src/lib/server/db.ts` keeps the same `prepare().bind().first()/all()/run()` shape and a
 `batch()` that is a real Postgres transaction, and rewrites `?1` placeholders to `$1` on the
 way through. The queries read exactly as they did when they were reviewed, and the schema
@@ -126,7 +130,7 @@ Editor**. A change is on the site within about a minute, with no deploy.
 
 **Photos** are a path or a URL in a `photo_url` (or `photo_…`) column, cropped 1:1. To add one,
 upload it to a **public** bucket in Supabase → Storage, copy its public URL, and paste it in.
-Vercel resizes it on the way out. Leave a range's `photo_url` empty and its CSS weave from
+The server resizes it on the way out. Leave a range's `photo_url` empty and its CSS weave from
 `lib/textures.ts` shows instead.
 
 **Time windows**: `capacity_am`, `capacity_pm` and `capacity_eve` in `settings` are how many
@@ -137,7 +141,8 @@ environment variables. Left empty, the variables stand. The sender must be on a 
 with Resend.
 
 **The domain**: `site_url` in `settings` is what canonical links, the sitemap and shared links
-use. Point the domain at Vercel first (Project → Settings → Domains), then change `site_url`.
+use. Point the domain at Railway first (see **Deploying**), then change `site_url`. The domains
+the site answers on are also listed in `security.allowedDomains` in `astro.config.mjs`.
 
 `npm run db:setup` never writes over any of this: the placeholders in `seed.sql` only go in
 where a row is missing.
@@ -146,27 +151,60 @@ where a row is missing.
 
 ## Deploying
 
-The repository is connected to Vercel, so **pushing to `main` deploys**. Nothing else is
-needed for a release.
+Live at **https://www.quintoncarpets.com** since 1 December 2026. It runs on **Railway** as one
+always-on Node server, with **Cloudflare** in front for DNS, HTTPS and protection. The database
+stays on Supabase.
 
-Set these once in Vercel → Project → Settings → Environment Variables, for Production,
-Preview and Development:
+| Part | Where |
+|---|---|
+| Railway | project `quinton-carpets`, service `web`, environment `production`, region Amsterdam (`europe-west4`) |
+| How it runs | `railway.json`: Railway builds with `npm run build`, starts `npm start`, and only switches traffic to a new deploy once `/robots.txt` answers |
+| Daily job | inside the same server (`scripts/start.mjs`), at 15:00 UTC; no separate cron service |
+| Cloudflare | zone `quintoncarpets.com`; `www` and the bare domain are proxied CNAMEs to Railway |
+| Registrar | Bluehost (moving to GoDaddy later: keep Cloudflare's two nameservers when it moves) |
+
+**To deploy**, run `npm run deploy` from this folder. It sends the folder to Railway with the
+project token in `.env` (`RAILWAY_TOKEN`, `RAILWAY_SERVICE_ID`); files in `.gitignore` and
+`.railwayignore` stay behind, so `.env` never leaves the computer. Pushing to GitHub does not
+deploy until the repository is connected to the service in Railway (Settings → Source).
+
+Variables on the web service (Railway → web → Variables):
 
 | Variable | Required | What it is |
 |---|---|---|
 | `DATABASE_URL` | yes | the Supabase **pooler** connection string |
-| `ADMIN_USER` | first time | the owner's username, lower case — makes the first account, then does nothing |
+| `ADMIN_USER` | first time | the owner's username, lower case; makes the first account, then does nothing |
 | `ADMIN_PASSWORD` | first time | the owner's first password; change it on the Staff page afterwards |
-| `CRON_SECRET` | yes | any long random string; lets Vercel Cron run the daily job |
-| `RESEND_API_KEY` | no | sends every email |
+| `CRON_SECRET` | yes | any long random string; without it the daily job is off |
+| `RESEND_API_KEY` | no | sends every email. **Not set yet**, so no emails go out |
 | `SHOP_EMAIL` | no | where the shop's copy goes, unless `shop_email` in `settings` is filled in |
 | `MAIL_FROM` | no | verified sender on the shop's domain, unless `mail_from` in `settings` is filled in |
-| `DEMO_MODE` | while demoing | `1` makes every page `noindex` and `robots.txt` refuse everything |
+| `DEMO_MODE` | no | `1` makes every page `noindex` and `robots.txt` refuse everything. **Not set** on the live site |
 
-`DEMO_MODE` is set to `1` today. The site carries the shop's name over placeholder prices and
-invented range names, and canonicalises to a domain that is not live, so it must not reach a
-search result under that name. **Delete the variable and redeploy** when the real content and
-the real domain land — that is the whole of what "going live" means here.
+`PORT` is set by Railway, and `npm start` listens on every interface, so neither needs setting.
+
+### The domain and Cloudflare
+
+The domain also carries the shop's **Bluehost email and cPanel**. Their records stay in
+Cloudflare: `mail`, `imap`, `pop`, `smtp` and `ftp` must stay **DNS only** (grey cloud), because
+Cloudflare's proxy carries web traffic only. `cpanel` and `webmail` point at
+`mail.quintoncarpets.com`, the Bluehost server, not at the bare domain, which is now Railway.
+
+Cloudflare settings: SSL/TLS **Full (strict)** (Railway and Bluehost both have valid
+certificates), **Always Use HTTPS** on, minimum TLS **1.2**, and Cloudflare's free managed WAF
+and DDoS protection.
+
+The app sends the bare domain to `www` itself (`src/middleware.ts`), along with the pages of the
+shop's old WordPress site (`OLD_PAGES`), so search results and bookmarks still land somewhere
+useful.
+
+Requests reach the server through Cloudflare, so the visitor's real address arrives in
+`cf-connecting-ip`, which the rate limits read (`clientIp` in `lib/server/env.ts`). Cloudflare
+overwrites that header, so it cannot be faked through Cloudflare. The service has no public
+`*.up.railway.app` address, so the way in is through Cloudflare.
+
+The domains the site answers on are listed in `security.allowedDomains` in `astro.config.mjs`;
+a new one needs adding there as well as in Railway → web → Settings → Networking.
 
 ### The diary
 
@@ -194,12 +232,12 @@ button:
 |---|---|
 | Booking confirmed | the customer books, with a calendar file attached |
 | New booking | to the shop, at the same moment |
-| Day-before reminder | 4pm UK time the day before (3pm in winter), by Vercel Cron |
+| Day-before reminder | 4pm UK time the day before (3pm in winter), by the server's daily job |
 | Booking moved | staff move it with "Email the customer" ticked |
 | Booking cancelled | staff cancel it with "Email the customer" ticked |
 | Thank you | staff mark it fitted and say yes, or press the button afterwards |
 
-The daily job (`/api/cron/daily`, scheduled in `vercel.json`) sends the reminders and clears out
+The daily job (`/api/cron/daily`, run at 15:00 UTC by `scripts/start.mjs`) sends the reminders and clears out
 old rate-limit rows and expired logins. Using the database every day also helps keep a free
 Supabase project from pausing.
 
@@ -297,8 +335,9 @@ All of it is now data, not code — see **Editing the shop's content** above.
    prices, in the `ranges` table.
 3. **Confirm the fitting, uplift, gripper, door bar and stair rates** in the `rates` table so
    the estimator matches the counter. Every figure there is currently a placeholder.
-4. **Point the domain** at Vercel and put it in `site_url`; verify the sending domain with
-   Resend and fill in `mail_from`; verify the Google Business Profile.
+4. **Email:** verify `quintoncarpets.com` as a sending domain with Resend, set
+   `RESEND_API_KEY` on Railway and fill in `mail_from`; verify the Google Business Profile.
+   (The domain itself is done: it points at Railway and `site_url` is set.)
 5. **Decide on a room visualiser** for phase two, once the photography exists.
 
 ### Decided for the shop, to revisit if they disagree

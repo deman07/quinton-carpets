@@ -2,11 +2,11 @@
  * What the shop edits: the ranges, the fitting rates and the site
  * settings, read from the database.
  *
- * Each is held for CACHE_MS on a warm instance, so a busy page does
- * not query on every request, and Vercel's CDN holds the pages
- * themselves for a minute on top of that (see src/middleware.ts). An
- * edit in the Supabase Table Editor is on the site within about a
- * minute either way.
+ * Each is held for CACHE_MS by the running server, so a busy page
+ * does not query on every request (and src/middleware.ts lets a
+ * shared cache hold the pages themselves for a minute, if one is set
+ * up to). An edit in the Supabase Table Editor is on the site within
+ * about a minute either way.
  *
  * If the database stops answering, the last good copy keeps being
  * served. Settings have safe defaults, so the pages that only need
@@ -144,7 +144,7 @@ export const getRates = (): Promise<RateCard> =>
 /* ---------------- settings ---------------- */
 
 export interface Settings {
-  /** "https://www.quintoncarpets.co.uk", no trailing slash. */
+  /** "https://www.quintoncarpets.com", no trailing slash. */
   siteUrl: string;
   /** Where the shop's copy of a booking goes; null falls back to SHOP_EMAIL. */
   shopEmail: string | null;
@@ -162,7 +162,7 @@ export interface Settings {
 
 /** What the site uses until the settings row says otherwise. Matches the column defaults. */
 export const DEFAULT_SETTINGS: Settings = {
-  siteUrl: "https://www.quintoncarpets.co.uk",
+  siteUrl: "https://www.quintoncarpets.com",
   shopEmail: null,
   mailFrom: null,
   capacity: { am: 3, pm: 3, eve: 2 },

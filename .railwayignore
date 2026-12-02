@@ -1,0 +1,8 @@
+# Not needed to build or run the site; keeps `railway up` small.
+reference/
+tests/
+test-results/
+playwright-report/
+.vscode/
+.vercel/
+.astro/

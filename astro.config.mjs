@@ -1,20 +1,33 @@
 // @ts-check
 import { defineConfig } from "astro/config";
-import vercel from "@astrojs/vercel";
+import node from "@astrojs/node";
 import tailwindcss from "@tailwindcss/vite";
 
 // Rendered on demand. The ranges, the rates and the site settings live
 // in the database for the shop to edit, so every page reads them when
-// it is asked for — and src/middleware.ts lets Vercel's CDN hold the
-// public pages for a minute, so that costs a query a minute, not one
-// per visitor.
+// it is asked for. The site runs as one long-lived Node server on
+// Railway (see railway.json), so lib/server/catalogue.ts keeps its
+// copy warm between requests and a busy page costs a query every
+// thirty seconds, not one per visitor.
 export default defineConfig({
-  site: "https://www.quintoncarpets.co.uk",
+  site: "https://www.quintoncarpets.com",
   output: "server",
-  // Vercel's own image optimisation, not Astro's: Astro's /_image
-  // endpoint is not deployed on this adapter.
-  adapter: vercel({ imageService: true }),
+  // A standalone server: `npm start` runs it (scripts/start.mjs).
+  adapter: node({ mode: "standalone" }),
+  // Railway ends HTTPS at its proxy and passes the request on as plain
+  // HTTP with X-Forwarded-Proto: https. Astro only believes that header
+  // for the domains listed here; without it every request looks like
+  // http://, and the diary's same-origin check (src/middleware.ts)
+  // would refuse every change staff make from an https:// page.
+  security: {
+    allowedDomains: [
+      { protocol: "https", hostname: "www.quintoncarpets.com" },
+      { protocol: "https", hostname: "quintoncarpets.com" },
+      { protocol: "https", hostname: "**.up.railway.app" },
+    ],
+  },
   image: {
+    // Astro's own image service (sharp) resizes photos at /_image.
     // Photos are paths under public/ or, once the shop uploads its
     // own, public files in the project's Supabase Storage.
     remotePatterns: [
