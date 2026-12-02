@@ -176,7 +176,7 @@ Variables on the web service (Railway → web → Variables):
 | `CF_ACCESS_TEAM_DOMAIN` | yes | the Cloudflare Access team, `polished-rain-ba59.cloudflareaccess.com` |
 | `CF_ACCESS_AUD` | yes | the diary's Access application tag; `npm run admin:access` prints both |
 | `CRON_SECRET` | yes | any long random string; without it the daily job is off |
-| `RESEND_API_KEY` | no | sends every email. **Not set yet**, so no emails go out |
+| `RESEND_API_KEY` | no | sends every email. A sending-only key for `quintoncarpets.com` |
 | `SHOP_EMAIL` | no | where the shop's copy goes, unless `shop_email` in `settings` is filled in |
 | `MAIL_FROM` | no | verified sender on the shop's domain, unless `mail_from` in `settings` is filled in |
 | `DEMO_MODE` | no | `1` makes every page `noindex` and `robots.txt` refuse everything. **Not set** on the live site |
@@ -251,6 +251,15 @@ button:
 The daily job (`/api/cron/daily`, run at 15:00 UTC by `scripts/start.mjs`) sends the reminders and clears out
 old rate-limit rows. Using the database every day also helps keep a free
 Supabase project from pausing.
+
+Emails go through **Resend** from `bookings@quintoncarpets.com` (domain verified 2 Dec 2026,
+Ireland region, open and click tracking off), with replies going to the shop's email. Resend's
+records in Cloudflare are `resend._domainkey` (DKIM), `send` (MX and SPF) and `rsend`; the root
+SPF and MX stay Bluehost's. `_dmarc` is `p=none`, which only reports.
+
+Addresses at the domains kept for examples and testing (`example.com`, `.test` and the like) are
+never emailed (`undeliverable` in `lib/server/email.ts`): the test runs book with them, and the
+bounces would count against the shop's domain.
 
 Without `RESEND_API_KEY` the site still works — bookings save and the customer still gets their
 reference on screen. Only the emails are skipped, and each booking's history says so. A mail provider having a bad morning must never lose a booking.
@@ -346,9 +355,8 @@ All of it is now data, not code — see **Editing the shop's content** above.
    prices, in the `ranges` table.
 3. **Confirm the fitting, uplift, gripper, door bar and stair rates** in the `rates` table so
    the estimator matches the counter. Every figure there is currently a placeholder.
-4. **Email:** verify `quintoncarpets.com` as a sending domain with Resend, set
-   `RESEND_API_KEY` on Railway and fill in `mail_from`; verify the Google Business Profile.
-   (The domain itself is done: it points at Railway and `site_url` is set.)
+4. **Verify the Google Business Profile.** (The domain, the Cloudflare sign-in and the emails
+   are done.)
 5. **Decide on a room visualiser** for phase two, once the photography exists.
 
 ### Decided for the shop, to revisit if they disagree

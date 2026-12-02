@@ -54,6 +54,15 @@ interface Attachment {
   content: string;
 }
 
+/**
+ * Addresses that can never receive mail: the domains set aside for
+ * examples and testing (RFC 2606). The test runs book with them, and
+ * sending to them would only bounce, which counts against the shop's
+ * domain with every inbox provider.
+ */
+export const undeliverable = (to: string) =>
+  /@(?:[a-z0-9-]+\.)*(?:example\.(?:com|net|org)|example|test|invalid|localhost)$/i.test(to.trim());
+
 async function send(
   cfg: MailConfig,
   to: string,
@@ -61,6 +70,7 @@ async function send(
   opts: { replyTo?: string; attachments?: Attachment[] } = {},
 ): Promise<Sent> {
   if (!cfg.apiKey) return { sent: false, reason: "no RESEND_API_KEY configured" };
+  if (undeliverable(to)) return { sent: false, reason: `not sent: ${to} is a test address` };
   try {
     const res = await fetch("https://api.resend.com/emails", {
       method: "POST",
