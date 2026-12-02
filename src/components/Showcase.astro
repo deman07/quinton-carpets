@@ -1,6 +1,6 @@
 ---
 import { floorStyle } from "../lib/textures.ts";
-import { getImage } from "astro:assets";
+import { squarePhoto } from "../lib/photo.ts";
 import type { PricedRange } from "../lib/ranges.ts";
 import { money } from "../lib/pricing.ts";
 
@@ -18,9 +18,7 @@ const first = showcase[0]!;
 // the first frame, before any script runs.
 const rotation = await Promise.all(
   showcase.map(async (r) => {
-    const photo = r.photo
-      ? await getImage({ src: r.photo, width: 960, height: 960, format: "webp", quality: 78 })
-      : null;
+    const photo = r.photo ? { src: await squarePhoto(r.photo, 960) } : null;
     return {
       name: r.name,
       spec: r.spec,

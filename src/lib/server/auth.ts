@@ -23,6 +23,8 @@ import { randomBytes } from "node:crypto";
 import { db, envVar } from "./db.ts";
 
 export type Role = "owner" | "staff";
+/** Which bookings a member of staff sees: every one, or only those given to them. */
+export type Access = "all" | "assigned";
 
 export interface Staff {
   id: number;
@@ -31,7 +33,23 @@ export interface Staff {
   email: string;
   role: Role;
   calendar_token: string;
+  access: Access;
+  /** May put new bookings in the diary. */
+  can_book: boolean;
 }
+
+/** Owners see and change everything: products, hours, staff, approving quotes. */
+export const isOwner = (s: Pick<Staff, "role">) => s.role === "owner";
+
+/** Sees every booking, not only the ones given to them. */
+export const seesAll = (s: Pick<Staff, "role" | "access">) => s.role === "owner" || s.access === "all";
+
+/** May open this booking. */
+export const canSee = (s: Pick<Staff, "id" | "role" | "access">, b: { assigned_to: number | null }) =>
+  seesAll(s) || (b.assigned_to !== null && Number(b.assigned_to) === s.id);
+
+/** May put a new booking in the diary. */
+export const canBook = (s: Pick<Staff, "role" | "can_book">) => s.role === "owner" || Boolean(s.can_book);
 
 /** Where signing out happens: Cloudflare ends its own session there. */
 export const SIGN_OUT_URL = "/cdn-cgi/access/logout";
@@ -84,7 +102,8 @@ export async function staffByEmail(email: string): Promise<Staff | null> {
   try {
     return await db
       .prepare(
-        `SELECT id, username, name, email, role, calendar_token
+        `SELECT id, username, name, email, role, calendar_token,
+                coalesce(access, 'all') AS access, coalesce(can_book, true) AS can_book
            FROM staff WHERE lower(email) = ?1 AND active`,
       )
       .bind(normaliseEmail(email))

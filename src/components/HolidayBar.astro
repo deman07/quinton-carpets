@@ -1,0 +1,24 @@
+---
+// The holiday notice across the top of every public page. It goes up
+// notice_days before a holiday (a fortnight unless the owner says
+// otherwise, on the diary's Opening hours page) and comes down after
+// the last day. Nothing shows when no holiday is near. Not on the diary.
+import { getClosures } from "../lib/server/catalogue.ts";
+import { activeNotices, closureNotice } from "../lib/hours.ts";
+import { todayISO } from "../lib/dates.ts";
+
+const onDiary = Astro.url.pathname.startsWith("/admin");
+const notices = onDiary ? [] : activeNotices(await getClosures(), todayISO());
+---
+
+{
+  notices.length > 0 && (
+    <aside class="holidaybar" aria-label="Holiday opening">
+      <div class="wrap">
+        {notices.map((c) => (
+          <p>{closureNotice(c)}</p>
+        ))}
+      </div>
+    </aside>
+  )
+}

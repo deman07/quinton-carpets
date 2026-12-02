@@ -1,0 +1,196 @@
+---
+/**
+ * /admin/quotes/:id/ , one quotation.
+ *
+ * While it can be changed, it's the sheet to fill in at the measure:
+ * the areas and sizes, the ancillaries, special instructions, the
+ * deposit. It saves itself as you go. Staff send it to the owner; the
+ * owner approves it (and it's emailed to the customer) or sends it
+ * back with a note. Once approved it's the finished sheet, ready to
+ * print, and the owner can reopen it to change it.
+ */
+import Admin from "../../../layouts/Admin.astro";
+import QuoteSheet from "../../../components/QuoteSheet.astro";
+import { bodyOf, canEdit, canOpen, getQuote, quoteData } from "../../../lib/server/quotes.ts";
+import { getRanges, getRates } from "../../../lib/server/catalogue.ts";
+import { isOwner } from "../../../lib/server/auth.ts";
+import { QUOTE_STATUS, quoteNumber, quoteStatusLabel, stamp } from "../../../lib/admin.ts";
+import { longDate, slotLabel } from "../../../lib/dates.ts";
+import { UNITS } from "../../../lib/quote.ts";
+
+export const prerender = false;
+
+const me = Astro.locals.staff!;
+const owner = isOwner(me);
+const q = await getQuote(Number(Astro.params.id));
+const visible = q && canOpen(me, q) ? q : null;
+if (!visible) Astro.response.status = 404;
+
+const editable = visible ? canEdit(me, visible) : false;
+const data = visible ? await quoteData(visible) : null;
+const no = visible ? quoteNumber(visible.id) : "";
+
+// What the sheet offers to pick from: every priced range (with its roll
+// widths and shades), and the shop's fitting prices.
+const [ranges, rates] = editable ? await Promise.all([getRanges(), getRates()]) : [[], null];
+const pick = ranges
+  .filter((r) => r.price !== null)
+  .map((r) => ({ name: r.name, price: r.price, widths: r.widths, material: r.material, shades: r.colourNames }));
+const boot = visible ? { id: visible.id, status: visible.status, owner, quote: bodyOf(visible), ranges: pick, rates, units: UNITS, email: Boolean(visible.email) } : null;
+---
+
+<Admin title={visible ? `Quotation ${no}` : "Quotation not found"} current="quotes" width={1000}>
+  {!visible ? (
+    <>
+      <a class="crumb" href="/admin/quotes/">&larr; Quotes</a>
+      <p class="box empty">There's no quotation with that number, or it isn't one of yours.</p>
+    </>
+  ) : (
+    <div data-quote={visible.id}>
+      <a class="crumb noprint" href={`/admin/bookings/${visible.ref}/`}>&larr; {visible.name}'s booking</a>
+      <div class="pagehead noprint">
+        <div>
+          <h1>Quotation {no} <span class="status" data-s={visible.status === "approved" ? "fitted" : visible.status === "submitted" ? "new" : "called"} style="vertical-align:middle">{quoteStatusLabel(visible.status)}</span></h1>
+          <p class="sub">
+            {visible.name} · {visible.address}, {visible.postcode} · measure {longDate(visible.date)}, {slotLabel(visible.slot)}
+          </p>
+        </div>
+        <div class="actions">
+          <button class="btn ghost sm" type="button" onclick="window.print()">Print</button>
+        </div>
+      </div>
+
+      <p id="flash" class="notice ok noprint" role="status" hidden></p>
+
+      {visible.status === "returned" && visible.owner_note && (
+        <p class="notice warn noprint"><span><b>Sent back by the owner:</b> {visible.owner_note}</span></p>
+      )}
+      {visible.status === "submitted" && !owner && (
+        <p class="notice info noprint">With the owner for approval since {stamp(visible.submitted_at)}. Nothing goes to the customer until it's approved.</p>
+      )}
+      {visible.status === "submitted" && owner && (
+        <p class="notice info noprint">
+          {visible.author_name ?? visible.salesperson} sent this for approval {stamp(visible.submitted_at)}. Check it, change anything you need, then approve it.
+        </p>
+      )}
+      {visible.status === "approved" && (
+        <p class="notice ok noprint">
+          Approved by {visible.approved_by} {stamp(visible.approved_at)}.
+          {visible.emailed_at ? ` Emailed to the customer ${stamp(visible.emailed_at)}.` : visible.email ? " The email is on its way, or check the booking's history." : " They have no email address, so print it or ring them."}
+        </p>
+      )}
+      {visible.internal_note && !editable && owner && (
+        <p class="pinned noprint" style="margin-bottom:14px"><b>Note for you:</b> {visible.internal_note}</p>
+      )}
+
+      {editable ? (
+        <form id="quoteform" class="stack" novalidate>
+          <section class="box">
+            <h2>Customer</h2>
+            <dl class="kvs" style="margin:12px 0">
+              <dt>Name</dt><dd>{visible.name}</dd>
+              <dt>Address</dt><dd>{visible.address}, {visible.postcode}</dd>
+              <dt>Telephone</dt><dd><a href={`tel:${visible.phone.replace(/[^\d+]/g, "")}`}>{visible.phone}</a></dd>
+            </dl>
+            <div class="formgrid">
+              <div class="field"><label for="measureDate">Measure date</label><input id="measureDate" name="measureDate" type="date" /></div>
+              <div class="field"><label for="fittingDate">Fitting date <span class="hint">· if agreed</span></label><input id="fittingDate" name="fittingDate" type="date" /></div>
+              <div class="field"><label for="salesperson">Salesperson</label><input id="salesperson" name="salesperson" maxlength="60" /></div>
+            </div>
+          </section>
+
+          <section class="box">
+            <div class="boxhead">
+              <div>
+                <h2>Area &amp; sizes</h2>
+                <p class="hint" style="margin-top:4px">One line per room. m² fills in from the sizes; change it if you're charging more off the roll.</p>
+              </div>
+            </div>
+            <div class="qlines" data-areas></div>
+            <button class="btn ghost sm" type="button" data-addarea style="margin-top:10px">+ Add an area</button>
+          </section>
+
+          <section class="box">
+            <h2>Ancillaries</h2>
+            <p class="hint" style="margin:4px 0 10px">Tap to add one with the shop's price, then set how many.</p>
+            <div class="quickadd" data-quickadd></div>
+            <div class="qlines" data-extras></div>
+            <button class="btn ghost sm" type="button" data-addextra style="margin-top:10px">+ Add another item</button>
+          </section>
+
+          <section class="box">
+            <div class="field" style="margin:0">
+              <label for="instructions">Special instructions <span class="hint">· printed on the quote</span></label>
+              <textarea id="instructions" name="instructions" rows="3" maxlength="3000" placeholder="Take up and take away the old carpet. Trim the lounge door."></textarea>
+            </div>
+          </section>
+
+          <section class="box qtotals">
+            <div class="qt"><span>Total</span><b data-total>£0.00</b></div>
+            <div class="qt">
+              <label for="deposit">Deposit <span class="hint">· paid in the shop</span></label>
+              <input id="deposit" name="deposit" type="number" step="0.01" min="0" inputmode="decimal" placeholder="0.00" />
+            </div>
+            <div class="qt"><span>Balance</span><b data-balance>£0.00</b></div>
+          </section>
+
+          <section class="box">
+            <div class="field" style="margin:0">
+              <label for="internalNote">Note for the owner <span class="hint">· never shown to the customer</span></label>
+              <textarea id="internalNote" name="internalNote" rows="2" maxlength="2000" placeholder="Wants to think about the colour. Price matched to Carpetright."></textarea>
+            </div>
+          </section>
+
+          <div class="savebar">
+            <span class="msg" data-savestate role="status" aria-live="polite">{visible.updated_at ? `Saved ${stamp(visible.updated_at)}` : ""}</span>
+            <div class="formacts" style="margin:0">
+              <button class="btn ghost sm" type="button" data-act="save">Save</button>
+              {owner ? (
+                <>
+                  {visible.status === "submitted" && <button class="btn ghost sm" type="button" data-act="return">Send back…</button>}
+                  <button class="btn yellow sm" type="button" data-act="approve">{visible.email ? "Approve and email the customer" : "Approve"}</button>
+                </>
+              ) : (
+                <button class="btn yellow sm" type="button" data-act="submit">Send to the owner for approval</button>
+              )}
+            </div>
+          </div>
+        </form>
+      ) : (
+        <>
+          <QuoteSheet
+            number={no}
+            quote={data!}
+            customer={visible}
+            validUntil={visible.status === "approved" ? data!.validUntil : null}
+            status={QUOTE_STATUS[visible.status]?.label}
+          />
+          {owner && visible.status === "approved" && (
+            <div class="formacts noprint" style="margin-top:14px">
+              <button class="btn ghost sm" type="button" data-act="reopen">Reopen to change it</button>
+              <span class="msg" data-savestate role="status" aria-live="polite"></span>
+            </div>
+          )}
+        </>
+      )}
+
+      {(owner || (visible.author_id === me.id && editable)) && visible.status !== "approved" && (
+        <details class="fold box noprint" style="margin-top:18px">
+          <summary>Delete this quotation</summary>
+          <div class="foldbody">
+            <p class="hint" style="margin-bottom:10px">It goes for good. The booking stays as it is.</p>
+            <button class="btn danger sm" type="button" data-act="delete">Delete quotation {no}</button>
+          </div>
+        </details>
+      )}
+
+      {editable && <div class="printonly"><QuoteSheet number={no} quote={data!} customer={visible} status="Draft" /></div>}
+      <script is:inline type="application/json" id="qboot" set:html={JSON.stringify(boot).replace(/</g, "\\u003c")} />
+    </div>
+  )}
+
+  <script>
+    import { initQuote } from "../../../scripts/quote.ts";
+    initQuote();
+  </script>
+</Admin>

@@ -1,4 +1,5 @@
 ---
+import { isMedia } from "../../lib/photo.ts";
 import Base from "../../layouts/Base.astro";
 import Swatch from "../../components/Swatch.astro";
 import { getRanges, getSettings } from "../../lib/server/catalogue.ts";
@@ -120,7 +121,7 @@ const schema = {
           <ul class="shadegrid">
             {swatches.map((s) => (
               <li>
-                <img src={s.photo} alt={`${r.name} in ${s.name}`} width="300" height="300" loading="lazy" decoding="async" />
+                <img src={isMedia(s.photo) ? `${s.photo}?w=320` : s.photo} alt={`${r.name} in ${s.name}`} width="300" height="300" loading="lazy" decoding="async" />
                 <span>{s.name}</span>
               </li>
             ))}

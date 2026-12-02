@@ -64,17 +64,25 @@ src/
     textures.ts          the CSS floor textures (placeholders for photography)
     ranges.ts            the shape of a range, and the filters over a list of them
     server/              the database, validation, email and secrets — server only
-      catalogue.ts       reads the ranges, rates and settings, cached for 30 seconds
-      auth.ts            staff sign-in: checks Cloudflare Access's signed token, finds the staff member
-      diary.ts           reading the diary, and every change staff make to a booking
+      catalogue.ts       reads the ranges, rates, settings and holidays, cached for 30 seconds
+      auth.ts            staff sign-in (Cloudflare Access's signed token) and who may see what
+      diary.ts           reading the diary, bookings typed in by hand, every change to a booking
+      quotes.ts          quotations: written at the measure, approved by the owner, emailed
+      products.ts        the ranges as the Products tab reads and saves them
+      media.ts           photos uploaded in the admin, kept in the database
+      cloudflare.ts      keeps Cloudflare's sign-in list in step with the staff table
       email.ts           sends the emails through Resend
+    hours.ts             opening hours and holidays in words, and UK bank holidays
+    quote.ts             the quotation sheet's maths, for the browser and the server
     email-templates.ts   what every email says, as HTML and plain text
-  middleware.ts          the diary sign-in check, redirects, security headers, page caching
+  middleware.ts          the admin sign-in check, owner-only pages, redirects, headers, caching
+  layouts/Admin.astro    the admin's own frame: its tabs, no shop header or footer
   pages/
     api/                 the booking and code endpoints
-    booking/[ref].astro  a customer looking up their own booking
-    admin/               the staff diary: diary, staff, email previews
-    api/admin/           every change the diary makes to a booking
+    booking/[ref].astro  a customer looking up their own booking (and their approved quote)
+    admin/               the admin and staff portal: bookings, quotes, products, hours, staff, emails
+    api/admin/           every change the admin makes, and photo uploads
+    media/[file].ts      serves uploaded photos, at the size a page asks for
     api/cron/daily.ts    the day-before reminders, run daily by scripts/start.mjs
   scripts/               the browser: motion, the estimator, the booking island
 scripts/start.mjs        `npm start`: runs the built server and its daily job (what Railway runs)
@@ -118,23 +126,34 @@ booking to the day before.
 
 ## Editing the shop's content
 
-Everything the shop changes is in three tables, edited in the Supabase dashboard → **Table
-Editor**. A change is on the site within about a minute, with no deploy.
+The owner edits all of this in the admin at **/admin/**, under **Products** (ranges, their
+photos and shades, every price on one page, fitting prices, offer codes, the website's own
+pictures and where booking emails go) and **Opening hours** (the week, the measure windows,
+how far ahead people can book, and holidays). A change made there is on the site at once.
+
+Underneath, it is these tables, which can still be edited in the Supabase dashboard →
+**Table Editor**; a change made that way is on the site within about a minute, with no deploy.
 
 | Table | What is in it |
 |---|---|
 | `ranges` | one row per range: name, material, spec line, guide price per m², grade, rooms, roll widths, colours, photo, order on the page, place in the home banner, description. Untick `active` to hide one without deleting it |
 | `rates` | one row: the fitting rates per m² and per step, uplift, gripper, door bars, moving furniture, and the allowances the estimator works with |
-| `settings` | one row: the live domain, where booking emails go and who they come from, how many measures each time window takes, the four category photos on the home page, and the picture used when the site is shared |
+| `settings` | one row: the live domain, where booking emails go and who they come from, how many measures each time window takes, the shop's week (`week_hours`), how far ahead people can book, how long a quotation stands, and the pictures on the home page and when the site is shared |
+| `closures` | holidays: closed all day or shorter hours. No measures are booked on them, and a notice goes across the top of the site `notice_days` before |
 | `promo_codes` | the seasonal codes. Every discount comes off the fitting only |
 
-**Photos** are a path or a URL in a `photo_url` (or `photo_…`) column, cropped 1:1. To add one,
-upload it to a **public** bucket in Supabase → Storage, copy its public URL, and paste it in.
-The server resizes it on the way out. Leave a range's `photo_url` empty and its CSS weave from
+**Photos** are uploaded on the range's page in Products. Each one is turned the right way up,
+cropped square, resized and stored as WebP in the `media` table (not on the server's disk,
+which Railway replaces on every deploy), and served at `/media/<id>.webp`; pages ask for a
+smaller copy with `?w=` (`lib/photo.ts`). A path under `public/` or a Supabase Storage URL in a
+`photo_url` column still works. Leave a range's photo empty and its CSS weave from
 `lib/textures.ts` shows instead.
 
-**Time windows**: `capacity_am`, `capacity_pm` and `capacity_eve` in `settings` are how many
-measures each window takes. Set one to 0 to stop taking bookings in it.
+**Time windows**: the windows themselves are fixed (Morning 10–1, Afternoon 1–4, Late 4–6), and
+the Opening hours page chooses which of them each day of the week offers. `capacity_am`,
+`capacity_pm` and `capacity_eve` are how many measures each window takes; 0 stops bookings in it.
+The booking calendar, the server's checks, the footer, the Visit page, the structured data and
+every email all read the same week (`DEFAULT_WEEK` in `lib/dates.ts` until it is set).
 
 **Email**: `shop_email` and `mail_from` in `settings` win over the `SHOP_EMAIL` and `MAIL_FROM`
 environment variables. Left empty, the variables stand. The sender must be on a domain verified
@@ -180,6 +199,8 @@ Variables on the web service (Railway → web → Variables):
 | `SHOP_EMAIL` | no | where the shop's copy goes, unless `shop_email` in `settings` is filled in |
 | `MAIL_FROM` | no | verified sender on the shop's domain, unless `mail_from` in `settings` is filled in |
 | `DEMO_MODE` | no | `1` makes every page `noindex` and `robots.txt` refuse everything. **Not set** on the live site |
+| `CLOUDFLARE_API_TOKEN` | no | lets the Staff page update Cloudflare's sign-in list itself. A token limited to editing Access apps and policies |
+| `CLOUDFLARE_ACCOUNT_ID` | no | the Cloudflare account that token belongs to |
 
 `PORT` is set by Railway, and `npm start` listens on every interface, so neither needs setting.
 
@@ -206,7 +227,7 @@ overwrites that header, so it cannot be faked through Cloudflare. The service ha
 The domains the site answers on are listed in `security.allowedDomains` in `astro.config.mjs`;
 a new one needs adding there as well as in Railway → web → Settings → Networking.
 
-### The diary
+### The admin and the staff portal
 
 `/admin/` is behind **Cloudflare Access**: you type your email, Cloudflare emails a one-time
 code, and only emails on its list get through. There are no passwords. The site then checks the
@@ -214,25 +235,54 @@ token Cloudflare signed for that sign-in (`lib/server/auth.ts`), so `/admin` can
 going round Cloudflare, and the email must belong to an active member of the `staff` table. A
 sign-in lasts a fortnight; **Sign out** ends it.
 
-The `staff` table is the list of who may sign in. The owner adds people by email, makes them
-owners and switches them off on **Staff**. Someone switched off is refused at once. Someone new
-also has to go on Cloudflare's list: run `npm run admin:access`, which copies every active
-staff email to the Access application ("Quinton Carpets diary" in Cloudflare Zero Trust). On a
+**The owner** (role `owner`) gets the whole admin, as tabs:
+
+| Tab | What it does |
+|---|---|
+| Bookings | today, tomorrow, the week, everything ahead or the past, with search; the numbers that need doing (not rung yet, nobody going yet, quotes to approve); tap a booking for its page: call, text, email, directions, status, who's going, shop notes, move it (the windows show how full they are), change their details, resend emails, the referral reward, cancel and reinstate, its quotation, and its history with notes. **Add a booking** puts in somebody who rang or came in; the email is optional |
+| Quotes | every quotation, starting with those waiting for approval |
+| Products | the ranges (photos, shades, prices, details, hide or delete), quick prices, fitting prices, offer codes, and the website's own pictures and booking email |
+| Opening hours | the week and its measure windows, how many measures a window takes, how far ahead people can book, and holidays, with the UK bank holidays one click away |
+| Staff | who can sign in, and for each: owner or staff, all bookings or only the ones given to them, and whether they can add bookings |
+| Emails | every email the site sends, with "send me a test" |
+
+**Staff** (role `staff`) get their portal instead: **My jobs** (every booking, or only those
+given to them under "Who's going", as the owner chose), each job's page with the customer's
+details, the call and directions buttons and its history, where they add notes and change the
+status; **My quotes**; **Add a booking** if they're allowed; and **My account**. They cannot
+move, cancel or edit a booking, and the owner's pages refuse them (`OWNER_ONLY` in
+`src/middleware.ts`, and every page and endpoint checks again).
+
+**Quotations** replace the paper sheet. At the measure, the fitter taps **Start the quotation**
+on the job (it starts from the customer's online estimate, if they made one) and fills in the
+areas and sizes, the ancillaries (one tap adds underlay, fitting, stairs, gripper, door bars and
+the rest at the shop's own prices), special instructions, the fitting date and the deposit. It
+saves itself as they go, and suggests the m² off the roll for a carpet. **Send to the owner**
+emails the shop and puts it in the Quotes tab; the owner checks it, changes anything, and either
+sends it back with a note or **approves** it, which emails the customer the quotation and shows
+it on their booking page. Nothing reaches the customer before approval. Every figure is worked
+out again on the server (`lib/quote.ts`). The deposit on a quotation is paid in the shop, never
+online, and says so wherever it appears.
+
+Every change is written to `booking_events`, shown as each booking's history, with who made it.
+A cancelled booking stays in the diary but frees its place.
+
+**Adding someone** on the Staff page also puts their email on Cloudflare's sign-in list,
+switching them off takes it off, when the web service has `CLOUDFLARE_API_TOKEN` (a token that
+can edit Access applications and policies) and `CLOUDFLARE_ACCOUNT_ID`
+(`lib/server/cloudflare.ts`: it rewrites the email list of the "Quinton Carpets staff" policy and
+nothing else). Without them, run `npm run admin:access` after adding somebody, which does the
+same from this computer. Somebody switched off is refused by the site at once either way. On a
 fresh database, make the first owner with
 `npm run admin:access -- --add <email> --name "<name>" --owner`.
 
 Under `npm run dev` there is no Cloudflare in front, so `DEV_ADMIN_EMAIL` in `.env` stands in for
-the sign-in. A built site ignores it.
+the sign-in (set it to a staff member's email to see their portal). A built site ignores it, and
+the Cloudflare list is never changed from a development server.
 
-From the diary staff can search every booking (name, phone, postcode, email or reference), look
-at a day, a week, everything ahead or the past, change the status, keep shop notes the customer
-never sees, move a booking (refused if the window is full, unless "Overbook" is ticked), cancel
-and reinstate it, mark a referral reward as earned, resend the confirmation, and download any
-view as a CSV. Every change is written to `booking_events`, shown as each booking's history. A
-cancelled booking stays in the diary but frees its place.
-
-Each person also has a private **calendar link** (on Staff) to subscribe to in Google Calendar
-or on an iPhone. It shows every measure from a fortnight ago onwards.
+Each person also has a private **calendar link** (on Staff, or My account) to subscribe to in
+Google Calendar or on an iPhone. It shows every measure from a fortnight ago onwards, or only
+their own jobs if that is all they see.
 
 ### Emails
 
@@ -247,8 +297,11 @@ button:
 | Booking moved | staff move it with "Email the customer" ticked |
 | Booking cancelled | staff cancel it with "Email the customer" ticked |
 | Thank you | staff mark it fitted and say yes, or press the button afterwards |
+| Quote to approve | to the shop, when a member of staff sends a quotation for approval |
+| Your quotation | the owner approves a quotation, if the customer gave an email |
 
-The daily job (`/api/cron/daily`, run at 15:00 UTC by `scripts/start.mjs`) sends the reminders and clears out
+The daily job (`/api/cron/daily`, run at 15:00 UTC by `scripts/start.mjs`) sends the reminders (to
+every booking with an email: one taken by phone may have none) and clears out
 old rate-limit rows. Using the database every day also helps keep a free
 Supabase project from pausing.
 

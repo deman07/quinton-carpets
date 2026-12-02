@@ -248,6 +248,115 @@ CREATE TABLE IF NOT EXISTS rate_limit (
   seen_at TEXT NOT NULL
 );
 
+-- ---------------------------------------------------------------
+-- The admin rebuild (December 2026): opening hours and holidays,
+-- who can see which bookings, bookings taken by hand, quotations,
+-- and photos uploaded from the diary. Every change below adds; none
+-- takes anything away, so a site still running the older code keeps
+-- working against this database.
+-- ---------------------------------------------------------------
+
+-- The shop's week: seven days, Sunday first, each
+-- {"open":true,"opens":"10:00","closes":"18:00","slots":["am","pm","eve"]}.
+-- NULL means the built-in hours (DEFAULT_WEEK in src/lib/dates.ts):
+-- Mon to Sat 10 till 6, Sunday 10 till 4 with no Late window.
+ALTER TABLE settings ADD COLUMN IF NOT EXISTS week_hours JSONB;
+-- How many days ahead a customer can book.
+ALTER TABLE settings ADD COLUMN IF NOT EXISTS horizon_days INTEGER NOT NULL DEFAULT 60;
+ALTER TABLE settings DROP CONSTRAINT IF EXISTS settings_horizon_check;
+ALTER TABLE settings ADD CONSTRAINT settings_horizon_check CHECK (horizon_days BETWEEN 7 AND 365);
+-- How long a quotation stands, printed on it.
+ALTER TABLE settings ADD COLUMN IF NOT EXISTS quote_valid_days INTEGER NOT NULL DEFAULT 30;
+
+-- Holidays. No measures are booked on them, and the site shows a
+-- notice from notice_days before until the last day. opens/closes set
+-- means shorter hours rather than closed all day.
+CREATE TABLE IF NOT EXISTS closures (
+  id          SERIAL PRIMARY KEY,
+  label       TEXT NOT NULL,                     -- 'Christmas'
+  date_from   TEXT NOT NULL,                     -- YYYY-MM-DD
+  date_to     TEXT NOT NULL,                     -- YYYY-MM-DD, inclusive
+  opens       TEXT,                              -- 'HH:MM'; NULL = closed all day
+  closes      TEXT,
+  notice_days INTEGER NOT NULL DEFAULT 14 CHECK (notice_days BETWEEN 0 AND 120),
+  message     TEXT,                              -- an extra line for the notice
+  created_at  TEXT NOT NULL,
+  CHECK (date_to >= date_from)
+);
+CREATE INDEX IF NOT EXISTS closures_by_date ON closures (date_to, date_from);
+
+-- Who sees which bookings. 'all', or only the ones given to them
+-- (bookings.assigned_to). can_book lets them put new bookings in.
+-- Owners always see and do everything.
+ALTER TABLE staff ADD COLUMN IF NOT EXISTS access TEXT NOT NULL DEFAULT 'all';
+ALTER TABLE staff DROP CONSTRAINT IF EXISTS staff_access_check;
+ALTER TABLE staff ADD CONSTRAINT staff_access_check CHECK (access IN ('all','assigned'));
+ALTER TABLE staff ADD COLUMN IF NOT EXISTS can_book BOOLEAN NOT NULL DEFAULT true;
+
+-- Who is going to the measure, and where a booking came from: the
+-- website, or a member of staff typing it in (by phone, in the shop).
+ALTER TABLE bookings ADD COLUMN IF NOT EXISTS assigned_to INTEGER REFERENCES staff(id) ON DELETE SET NULL;
+ALTER TABLE bookings ADD COLUMN IF NOT EXISTS source TEXT NOT NULL DEFAULT 'website';
+ALTER TABLE bookings DROP CONSTRAINT IF EXISTS bookings_source_check;
+ALTER TABLE bookings ADD CONSTRAINT bookings_source_check CHECK (source IN ('website','phone','shop','staff'));
+ALTER TABLE bookings ADD COLUMN IF NOT EXISTS created_by TEXT;   -- the staff name, for one typed in
+CREATE INDEX IF NOT EXISTS bookings_by_assignee ON bookings (assigned_to, date);
+
+-- 'note' for a note somebody typed into a booking's history; NULL for
+-- everything the diary writes itself.
+ALTER TABLE booking_events ADD COLUMN IF NOT EXISTS kind TEXT;
+
+-- A written quotation, filled in at the measure. Staff write it, the
+-- owner approves it, and only then is it emailed to the customer.
+-- areas: [{room, width, length, m2, product, colour, priceM2}]
+-- extras: [{label, qty, unit, price}]
+-- total and deposit are worked out again on the server on every save.
+CREATE TABLE IF NOT EXISTS quotes (
+  id            SERIAL PRIMARY KEY,
+  ref           TEXT NOT NULL REFERENCES bookings(ref) ON DELETE CASCADE,
+  status        TEXT NOT NULL DEFAULT 'draft'
+                CHECK (status IN ('draft','submitted','returned','approved')),
+  author_id     INTEGER REFERENCES staff(id) ON DELETE SET NULL,
+  salesperson   TEXT NOT NULL DEFAULT '',
+  measure_date  TEXT,
+  fitting_date  TEXT,
+  areas         JSONB NOT NULL DEFAULT '[]',
+  extras        JSONB NOT NULL DEFAULT '[]',
+  instructions  TEXT NOT NULL DEFAULT '',      -- printed on the quote
+  internal_note TEXT NOT NULL DEFAULT '',      -- to the owner, never to the customer
+  owner_note    TEXT NOT NULL DEFAULT '',      -- why the owner sent it back
+  total         DOUBLE PRECISION NOT NULL DEFAULT 0,
+  deposit       DOUBLE PRECISION NOT NULL DEFAULT 0,
+  created_at    TEXT NOT NULL,
+  updated_at    TEXT NOT NULL,
+  submitted_at  TEXT,
+  approved_at   TEXT,
+  approved_by   TEXT,
+  emailed_at    TEXT
+);
+CREATE INDEX IF NOT EXISTS quotes_by_ref    ON quotes (ref, id);
+CREATE INDEX IF NOT EXISTS quotes_by_status ON quotes (status, updated_at);
+
+-- Photos uploaded in the diary: range photos, shade swatches, the
+-- home page's pictures. Kept here rather than on the server's disk,
+-- which is replaced on every deploy. Already resized when they arrive,
+-- served at /media/<id>.webp.
+CREATE TABLE IF NOT EXISTS media (
+  id         TEXT PRIMARY KEY,                   -- random, URL-safe
+  mime       TEXT NOT NULL,
+  width      INTEGER NOT NULL,
+  height     INTEGER NOT NULL,
+  size       INTEGER NOT NULL,
+  bytes      BYTEA NOT NULL,
+  label      TEXT,                               -- what it was uploaded for
+  created_by TEXT,
+  created_at TEXT NOT NULL
+);
+
+ALTER TABLE closures ENABLE ROW LEVEL SECURITY;
+ALTER TABLE quotes   ENABLE ROW LEVEL SECURITY;
+ALTER TABLE media    ENABLE ROW LEVEL SECURITY;
+
 -- Nothing in this database is reachable from the browser: the anon
 -- key is never shipped to the client and every query runs server-side
 -- through the pooled connection. Row Level Security is switched on

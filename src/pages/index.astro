@@ -3,7 +3,7 @@ import Base from "../layouts/Base.astro";
 import Hero from "../components/Hero.astro";
 import Ticker from "../components/Ticker.astro";
 import WorkGallery from "../components/WorkGallery.astro";
-import { getImage } from "astro:assets";
+import { squarePhoto } from "../lib/photo.ts";
 import { getSettings, getRanges } from "../lib/server/catalogue.ts";
 import { QUOTES } from "../data/quotes.ts";
 
@@ -33,7 +33,7 @@ const wallPhotos = await Promise.all(
   carpets
     .filter((r) => r.photo)
     .slice(0, 12)
-    .map(async (r) => (await getImage({ src: r.photo!, width: 360, height: 360, format: "webp", quality: 70 })).src),
+    .map((r) => squarePhoto(r.photo!, 360, 70)),
 );
 
 // The work gallery. Stock photographs of carpeted homes, in public/work/,

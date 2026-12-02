@@ -5,6 +5,11 @@ import { longDate, slotLabel } from "../../lib/dates.ts";
 import { isBookingRef } from "../../lib/codes.ts";
 import { db, hasDatabase } from "../../lib/server/db.ts";
 import EstimateSummary from "../../components/EstimateSummary.astro";
+import QuoteSheet from "../../components/QuoteSheet.astro";
+import { quoteNumber } from "../../lib/admin.ts";
+import { addDaysISO } from "../../lib/dates.ts";
+import { getSettings } from "../../lib/server/catalogue.ts";
+import type { QuoteBody } from "../../lib/quote.ts";
 import type { Estimate, RoomInput } from "../../lib/pricing.ts";
 
 type EstimateInputRow = { floor?: { name: string }; rooms?: RoomInput[]; fit?: string };
@@ -99,6 +104,23 @@ if (!booking) {
 
 Astro.response.headers.set("cache-control", "no-store");
 
+// Their quotation, once the owner has approved it: the latest one.
+type QuoteRow = { id: number; salesperson: string; measure_date: string | null; fitting_date: string | null; areas: QuoteBody["areas"]; extras: QuoteBody["extras"]; instructions: string; deposit: number; approved_at: string };
+let quote: QuoteRow | null = null;
+let validUntil = "";
+if (booking) {
+  try {
+    quote = await db
+      .prepare(`SELECT id, salesperson, measure_date, fitting_date, areas, extras, instructions, deposit, approved_at
+                  FROM quotes WHERE ref = ?1 AND status = 'approved' ORDER BY approved_at DESC LIMIT 1`)
+      .bind(booking.ref)
+      .first<QuoteRow>();
+    if (quote) validUntil = addDaysISO(quote.approved_at.slice(0, 10), (await getSettings()).quoteValidDays);
+  } catch (e) {
+    console.error("quote lookup failed", e);
+  }
+}
+
 const STATUS: Record<string, string> = {
   new: "Booked , we'll ring you within one working day",
   called: "We've spoken , your slot is confirmed",
@@ -149,6 +171,28 @@ const STATUS: Record<string, string> = {
                     result={booking.est_result}
                   />
                 </div>
+              )}
+
+              {quote && (
+                <section style="margin:0 0 22px" aria-label="Your quotation">
+                  <h2 style="font-size:1.15rem; margin-bottom:10px">Your quotation</h2>
+                  <QuoteSheet
+                    number={quoteNumber(quote.id)}
+                    quote={{
+                      salesperson: quote.salesperson,
+                      measureDate: quote.measure_date,
+                      fittingDate: quote.fitting_date,
+                      areas: quote.areas ?? [],
+                      extras: quote.extras ?? [],
+                      instructions: quote.instructions,
+                      internalNote: "",
+                      deposit: Number(quote.deposit),
+                    }}
+                    customer={booking}
+                    validUntil={validUntil}
+                  />
+                  <p class="hint" style="margin-top:8px">To go ahead, ring {BUSINESS.phone} or pop into the shop. Nothing is paid online.</p>
+                </section>
               )}
 
               {

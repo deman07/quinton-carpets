@@ -20,13 +20,17 @@ import {
   rescheduledEmail,
   cancelledEmail,
   thankYouEmail,
+  quoteEmail,
+  quoteWaitingEmail,
   type BookingData,
+  type QuoteData,
   type Ctx,
   type Rendered,
 } from "../email-templates.ts";
 import { calendar, type CalendarEvent } from "../ics.ts";
 import type { SlotKey } from "../dates.ts";
 import { BUSINESS } from "../../data/business.ts";
+import { hoursLong } from "../hours.ts";
 
 export type { BookingData };
 export type Sent = { sent: boolean; reason: string };
@@ -46,6 +50,7 @@ async function config(): Promise<MailConfig> {
     from: s.mailFrom ?? env.MAIL_FROM ?? "Quinton Carpets <bookings@quintoncarpets.com>",
     shop: s.shopEmail ?? env.SHOP_EMAIL ?? BUSINESS.email,
     siteUrl: s.siteUrl,
+    hours: hoursLong(s.week),
   };
 }
 
@@ -70,6 +75,7 @@ async function send(
   opts: { replyTo?: string; attachments?: Attachment[] } = {},
 ): Promise<Sent> {
   if (!cfg.apiKey) return { sent: false, reason: "no RESEND_API_KEY configured" };
+  if (!to.trim()) return { sent: false, reason: "no email address for this customer" };
   if (undeliverable(to)) return { sent: false, reason: `not sent: ${to} is a test address` };
   try {
     const res = await fetch("https://api.resend.com/emails", {
@@ -163,6 +169,18 @@ export async function sendThanks(b: BookingData): Promise<Sent> {
   return send(cfg, b.email, thankYouEmail(cfg, b));
 }
 
+/** The approved quotation, to the customer. Replies go to the shop. */
+export async function sendQuote(b: BookingData, q: QuoteData): Promise<Sent> {
+  const cfg = await config();
+  return send(cfg, b.email, quoteEmail(cfg, b, q));
+}
+
+/** To the shop: a quotation is waiting for approval. */
+export async function sendQuoteWaiting(b: BookingData, q: QuoteData, id: number): Promise<Sent> {
+  const cfg = await config();
+  return send(cfg, cfg.shop, quoteWaitingEmail(cfg, b, q, id));
+}
+
 /** Sends one template with sample data, for the preview page's "send me a test". */
 export async function sendTest(to: string, mail: (ctx: Ctx) => Rendered): Promise<Sent> {
   const cfg = await config();
@@ -170,4 +188,7 @@ export async function sendTest(to: string, mail: (ctx: Ctx) => Rendered): Promis
   return send(cfg, to, { ...rendered, subject: `[Test] ${rendered.subject}` });
 }
 
-export const siteContext = async (): Promise<Ctx> => ({ siteUrl: (await getSettings()).siteUrl });
+export const siteContext = async (): Promise<Ctx> => {
+  const s = await getSettings();
+  return { siteUrl: s.siteUrl, hours: hoursLong(s.week) };
+};

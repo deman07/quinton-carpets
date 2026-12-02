@@ -1,0 +1,142 @@
+---
+/**
+ * /admin/products/offers/ , the offer codes customers type into the
+ * instant estimate (promo_codes). Every discount comes off the fitting
+ * only, never the materials (README, "Decided for the shop"). Owner only.
+ */
+import Admin from "../../../layouts/Admin.astro";
+import ProductTabs from "../../../components/admin/ProductTabs.astro";
+import { db } from "../../../lib/server/db.ts";
+import { longDate, parseISO, todayISO } from "../../../lib/dates.ts";
+import { money } from "../../../lib/pricing.ts";
+
+export const prerender = false;
+
+type Code = { code: string; percent_off: number | null; amount_off: number | null; message: string; active: number; expires_at: string | null };
+
+let error = "";
+const done = (msg: string) => Astro.redirect(`/admin/products/offers/?done=${encodeURIComponent(msg)}`, 303);
+
+if (Astro.request.method === "POST") {
+  const form = await Astro.request.formData();
+  const action = String(form.get("action") ?? "");
+  const code = String(form.get("code") ?? "").trim().toUpperCase().slice(0, 30);
+  if (!/^[A-Z0-9-]{3,30}$/.test(code)) error = "Codes are 3 to 30 letters and numbers, like WINTER10.";
+  else if (action === "toggle") {
+    await db.prepare(`UPDATE promo_codes SET active = 1 - active WHERE code = ?1`).bind(code).run();
+    return done(`${code} updated.`);
+  } else if (action === "delete") {
+    await db.prepare(`DELETE FROM promo_codes WHERE code = ?1`).bind(code).run();
+    return done(`${code} deleted.`);
+  } else if (action === "save" || action === "add") {
+    const kind = form.get("kind") === "amount" ? "amount" : "percent";
+    const value = Number(String(form.get("value") ?? ""));
+    const expires = String(form.get("expires_at") ?? "").trim();
+    let message = String(form.get("message") ?? "").trim().slice(0, 160);
+    if (!(value > 0) || (kind === "percent" && value > 100)) error = kind === "percent" ? "A percentage between 1 and 100." : "An amount over £0.";
+    else if (expires && !parseISO(expires)) error = "That end date isn't right.";
+    else {
+      const pct = kind === "percent" ? Math.round(value) : null;
+      const amt = kind === "amount" ? value : null;
+      if (!message) message = pct ? `${code} applied: ${pct}% off fitting.` : `${code} applied: ${money(amt!)} off your fitting.`;
+      if (action === "add") {
+        const exists = await db.prepare(`SELECT 1 FROM promo_codes WHERE code = ?1`).bind(code).first();
+        if (exists) error = `${code} already exists.`;
+        else {
+          await db
+            .prepare(`INSERT INTO promo_codes (code, percent_off, amount_off, message, active, expires_at) VALUES (?1, ?2, ?3, ?4, 1, ?5)`)
+            .bind(code, pct, amt, message, expires || null)
+            .run();
+          return done(`${code} added. Customers can use it in the instant estimate now.`);
+        }
+      } else {
+        await db
+          .prepare(`UPDATE promo_codes SET percent_off = ?2, amount_off = ?3, message = ?4, expires_at = ?5 WHERE code = ?1`)
+          .bind(code, pct, amt, message, expires || null)
+          .run();
+        return done(`${code} saved.`);
+      }
+    }
+  } else error = "Unknown action.";
+  Astro.response.status = 400;
+}
+
+const { results: codes } = await db.prepare(`SELECT * FROM promo_codes ORDER BY active DESC, code`).all<Code>();
+const today = todayISO();
+const doneMsg = Astro.url.searchParams.get("done")?.slice(0, 200) ?? "";
+const worth = (c: Code) => (c.percent_off ? `${c.percent_off}% off fitting` : `${money(Number(c.amount_off ?? 0))} off fitting`);
+---
+
+<Admin title="Offer codes" current="products" width={860}>
+  <div class="pagehead">
+    <div>
+      <h1>Products</h1>
+      <p class="sub">Codes customers type into the instant estimate. Every discount comes off the fitting only, never the materials.</p>
+    </div>
+  </div>
+  <ProductTabs current="offers" />
+  {doneMsg && <p class="notice ok" role="status">{doneMsg}</p>}
+  {error && <p class="notice warn" role="alert">{error}</p>}
+
+  <div class="hlist" style="margin-bottom:18px">
+    {codes.length === 0 && <p class="empty">No codes yet.</p>}
+    {codes.map((c) => {
+      const expired = Boolean(c.expires_at && c.expires_at < today);
+      return (
+        <div class="hrow" data-past={!c.active || expired ? "" : undefined}>
+          <div>
+            <p class="t mono">{c.code}</p>
+            <p class="d">{worth(c)}{c.expires_at ? ` · ${expired ? "ended" : "until"} ${longDate(c.expires_at)}` : " · no end date"}</p>
+            <p class="n">{c.active ? (expired ? "Ended" : "Working") : "Switched off"} · says “{c.message}”</p>
+          </div>
+          <div class="formacts" style="margin:0">
+            <form method="post"><input type="hidden" name="action" value="toggle" /><input type="hidden" name="code" value={c.code} /><button class="btn ghost sm" type="submit">{c.active ? "Switch off" : "Switch on"}</button></form>
+          </div>
+          <details class="fold" style="grid-column:1/-1">
+            <summary>Change</summary>
+            <div class="foldbody">
+              <form method="post">
+                <input type="hidden" name="action" value="save" />
+                <input type="hidden" name="code" value={c.code} />
+                <div class="checks">
+                  <label><input type="radio" name="kind" value="percent" checked={Boolean(c.percent_off)} /> % off fitting</label>
+                  <label><input type="radio" name="kind" value="amount" checked={!c.percent_off} /> £ off fitting</label>
+                </div>
+                <div class="formgrid">
+                  <div class="field"><label for={`v_${c.code}`}>How much</label><input id={`v_${c.code}`} name="value" type="number" step="0.01" min="0.01" value={c.percent_off ?? c.amount_off ?? ""} required /></div>
+                  <div class="field"><label for={`e_${c.code}`}>Last day <span class="hint">· optional</span></label><input id={`e_${c.code}`} name="expires_at" type="date" value={c.expires_at ?? ""} /></div>
+                  <div class="field wide"><label for={`m_${c.code}`}>What the customer sees</label><input id={`m_${c.code}`} name="message" value={c.message} maxlength="160" /></div>
+                </div>
+                <div class="formacts">
+                  <button class="btn ghost sm" type="submit">Save</button>
+                </div>
+              </form>
+              <form method="post" style="margin-top:10px" onsubmit={`return confirm('Delete ${c.code}?')`}>
+                <input type="hidden" name="action" value="delete" /><input type="hidden" name="code" value={c.code} />
+                <button class="linkbtn" type="submit" style="color:var(--err)">Delete {c.code}</button>
+              </form>
+            </div>
+          </details>
+        </div>
+      );
+    })}
+  </div>
+
+  <section class="box">
+    <h2>Add a code</h2>
+    <form method="post" style="margin-top:12px">
+      <input type="hidden" name="action" value="add" />
+      <div class="formgrid">
+        <div class="field"><label for="ncode">Code</label><input id="ncode" name="code" maxlength="30" required placeholder="SPRING15" style="text-transform:uppercase; font-family:'DM Mono',monospace" /></div>
+        <div class="field"><label for="nvalue">How much</label><input id="nvalue" name="value" type="number" step="0.01" min="0.01" required placeholder="15" /></div>
+        <div class="field"><label for="nexp">Last day <span class="hint">· optional</span></label><input id="nexp" name="expires_at" type="date" min={today} /></div>
+      </div>
+      <div class="checks">
+        <label><input type="radio" name="kind" value="percent" checked /> % off fitting</label>
+        <label><input type="radio" name="kind" value="amount" /> £ off fitting</label>
+      </div>
+      <div class="field"><label for="nmsg">What the customer sees <span class="hint">· written for you if left empty</span></label><input id="nmsg" name="message" maxlength="160" /></div>
+      <button class="btn yellow sm" type="submit">Add code</button>
+    </form>
+  </section>
+</Admin>

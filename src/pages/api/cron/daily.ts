@@ -2,7 +2,8 @@
  * GET /api/cron/daily , run once a day by the server itself
  * (scripts/start.mjs, at 15:00 UTC).
  *
- *  1. Emails tomorrow's customers a reminder. Each booking is claimed
+ *  1. Emails tomorrow's customers a reminder (those who gave an
+ *     email: a booking taken by phone may not have one). Each booking is claimed
  *     (reminded_at set) before its email goes, so a retry or a second
  *     run never sends two.
  *  2. Clears out rate-limit rows and logins that have expired.
@@ -42,7 +43,7 @@ export const GET: APIRoute = async ({ request }) => {
   const { results: due } = await db
     .prepare(
       `UPDATE bookings SET reminded_at = ?2
-        WHERE date = ?1 AND reminded_at IS NULL AND status IN ('new','called')
+        WHERE date = ?1 AND reminded_at IS NULL AND status IN ('new','called') AND email <> ''
        RETURNING ref, name, phone, email, address, postcode, date, slot,
                  (SELECT code FROM referral_codes WHERE owner_ref = bookings.ref) AS "referralCode"`,
     )

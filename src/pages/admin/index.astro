@@ -1,44 +1,38 @@
 ---
-import Base from "../../layouts/Base.astro";
-import AdminNav from "../../components/AdminNav.astro";
-import EstimateSummary from "../../components/EstimateSummary.astro";
-import { longDate, shortDate, slotLabel, todayISO, SLOTS, dayOfWeek, type SlotKey } from "../../lib/dates.ts";
-import { hasDatabase } from "../../lib/server/db.ts";
-import { getSettings } from "../../lib/server/catalogue.ts";
-import {
-  listBookings,
-  eventsFor,
-  takenOn,
-  readFilter,
-  addDays,
-  OPEN_STATUSES,
-  LIMIT,
-  type DiaryRow,
-  type EventRow,
-} from "../../lib/server/diary.ts";
-import type { Estimate, RoomInput } from "../../lib/pricing.ts";
+/**
+ * /admin/ , the bookings. For the owner, every booking; for anybody
+ * else, the ones they're allowed to see (all of them, or only those
+ * given to them). One row per booking, tapped to open it.
+ */
+import Admin from "../../layouts/Admin.astro";
+import { addDays, activeStaff, diaryCounts, listBookings, readFilter, LIMIT, OPEN_STATUSES, type DiaryRow } from "../../lib/server/diary.ts";
+import { canBook, isOwner } from "../../lib/server/auth.ts";
+import { hasDatabase, db } from "../../lib/server/db.ts";
+import { getDiaryRules, getSettings } from "../../lib/server/catalogue.ts";
+import { closureOn, longDate, shortDate, slotsFor, todayISO, SLOTS, type SlotKey } from "../../lib/dates.ts";
+import { initials, quoteStatusLabel, statusLabel } from "../../lib/admin.ts";
 
-type EstimateInputRow = { floor?: { name: string }; rooms?: RoomInput[]; fit?: string };
-
-// Staff only , src/middleware.ts has checked the login. Rendered on
-// demand and never cached: this is the diary, not a page.
 export const prerender = false;
-Astro.response.headers.set("cache-control", "no-store");
 
+const me = Astro.locals.staff!;
+const owner = isOwner(me);
 const today = todayISO();
 const f = readFilter(Astro.url, today);
 
 let rows: DiaryRow[] = [];
-let events = new Map<string, EventRow[]>();
-let taken: Record<SlotKey, number> | null = null;
+let counts = { today: 0, tomorrow: 0, unrung: 0, unassigned: 0, ahead: 0 };
+let quotesWaiting = 0;
+let team: Array<{ id: number; name: string; role: string }> = [];
 let dbError = "";
-const { capacity } = await getSettings();
+const [{ capacity }, rules] = await Promise.all([getSettings(), getDiaryRules()]);
 
 if (hasDatabase()) {
   try {
-    rows = await listBookings(f, today);
-    events = await eventsFor(rows.map((r) => r.ref));
-    if (f.view === "day" && !f.q) taken = await takenOn(f.date);
+    [rows, counts, team] = await Promise.all([listBookings(f, today, me), diaryCounts(today, me), owner ? activeStaff() : Promise.resolve([])]);
+    const q = owner
+      ? await db.prepare(`SELECT count(*)::int AS n FROM quotes WHERE status = 'submitted'`).first<{ n: number }>()
+      : await db.prepare(`SELECT count(*)::int AS n FROM quotes WHERE status = 'returned' AND author_id = ?1`).bind(me.id).first<{ n: number }>();
+    quotesWaiting = Number(q?.n ?? 0);
   } catch (e) {
     console.error("diary read failed", e);
     dbError = "The diary couldn't be read just now. Try again in a moment.";
@@ -47,7 +41,7 @@ if (hasDatabase()) {
   dbError = "No DATABASE_URL is set, so the diary cannot be read.";
 }
 
-/** The same view with some parameters changed. */
+/** This view with some parameters changed. */
 const link = (changes: Record<string, string | null>) => {
   const u = new URL(Astro.url);
   for (const [k, v] of Object.entries(changes)) {
@@ -57,402 +51,203 @@ const link = (changes: Record<string, string | null>) => {
   return u.pathname + u.search;
 };
 
+const tomorrow = addDays(today, 1);
 const heading = f.q
   ? `Search: “${f.q}”`
   : f.view === "day"
-    ? longDate(f.date)
+    ? f.date === today
+      ? "Today"
+      : f.date === tomorrow
+        ? "Tomorrow"
+        : longDate(f.date)
     : f.view === "week"
-      ? `${shortDate(f.date)} – ${shortDate(addDays(f.date, 6))}`
+      ? `${shortDate(f.date)} to ${shortDate(addDays(f.date, 6))}`
       : f.view === "upcoming"
         ? "Everything ahead"
         : "Past bookings";
 
 const step = f.view === "week" ? 7 : 1;
-const counts = rows.reduce<Record<string, number>>((acc, r) => ((acc[r.status] = (acc[r.status] ?? 0) + 1), acc), {});
+const holiday = f.view === "day" && !f.q ? closureOn(f.date, rules.closures) : null;
 
-// Rows grouped under a date heading, except on a single day where
-// they are grouped by window instead.
-const groups: Array<{ title: string; sub?: string; rows: DiaryRow[] }> = [];
+// A single day is grouped by window, with how full each is; anything
+// longer is grouped by date.
+type Group = { title: string; sub?: string; rows: DiaryRow[] };
+const groups: Group[] = [];
 if (f.view === "day" && !f.q) {
+  const slots = slotsFor(f.date, undefined, rules);
   for (const s of SLOTS) {
     const inSlot = rows.filter((r) => r.slot === s.key);
-    const closed = dayOfWeek(f.date) === 0 && s.key === "eve";
+    const closed = slots.find((x) => x.key === s.key)?.closed;
     if (closed && !inSlot.length) continue;
     groups.push({
       title: `${s.title} · ${s.when}`,
-      sub: closed ? "Closed on Sundays" : `${taken?.[s.key] ?? 0} of ${capacity[s.key]} booked`,
+      sub: closed ?? `${inSlot.filter((r) => r.status !== "cancelled").length} of ${capacity[s.key as SlotKey]} booked`,
       rows: inSlot,
     });
   }
 } else {
   for (const r of rows) {
     const last = groups[groups.length - 1];
-    if (last && last.title === longDate(r.date)) last.rows.push(r);
-    else groups.push({ title: longDate(r.date), rows: [r] });
+    const title = r.date === today ? `Today · ${shortDate(r.date)}` : r.date === tomorrow ? `Tomorrow · ${shortDate(r.date)}` : longDate(r.date);
+    if (last && last.title === title) last.rows.push(r);
+    else groups.push({ title, rows: [r] });
   }
+  for (const g of groups) g.sub = `${g.rows.length} booking${g.rows.length === 1 ? "" : "s"}`;
 }
 
-const exportHref = `/admin/export.csv${Astro.url.search}`;
-const when = (iso: string) =>
-  new Intl.DateTimeFormat("en-GB", {
-    timeZone: "Europe/London",
-    day: "numeric",
-    month: "short",
-    hour: "2-digit",
-    minute: "2-digit",
-  }).format(new Date(iso));
-const telHref = (p: string) => `tel:${p.replace(/[^\d+]/g, "")}`;
-const mapHref = (r: DiaryRow) =>
-  `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${r.address}, ${r.postcode}`)}`;
+const slotTitle = (k: string) => SLOTS.find((s) => s.key === k);
+const chip = (on: boolean) => (on ? "true" : undefined);
 ---
 
-<Base title="Diary , Quinton Carpets" description="Staff booking diary." noindex>
-  <div class="section plain admin">
-    <div class="wrap" style="max-width:880px">
-      <AdminNav current="diary" />
-
-      <h1 class="adminh1">The diary</h1>
-
-      <form method="get" action="/admin/" class="diaryfilter" role="search">
-        <div class="field grow">
-          <label for="q">Search every booking</label>
-          <input id="q" name="q" type="search" value={f.q} placeholder="Name, phone, postcode, email or QC- reference" />
-        </div>
-        <div class="field">
-          <label for="status">Status</label>
-          <select id="status" name="status">
-            <option value="" selected={f.status === ""}>All but cancelled</option>
-            <option value="open" selected={f.status === "open"}>Still to do</option>
-            {OPEN_STATUSES.map((s) => <option value={s} selected={f.status === s}>{s}</option>)}
-            <option value="cancelled" selected={f.status === "cancelled"}>cancelled</option>
-          </select>
-        </div>
-        <input type="hidden" name="view" value={f.view} />
-        <input type="hidden" name="date" value={f.date} />
-        <div class="field">
-          <span class="lbl" aria-hidden="true">&nbsp;</span>
-          <button class="btn sm" type="submit">Search</button>
-        </div>
-      </form>
-
-      <div class="viewbar">
-        <div class="tabs" role="group" aria-label="Which bookings">
-          <a class="chip" href={link({ view: null, date: null, q: null })} aria-current={!f.q && f.view === "day" && f.date === today ? "true" : undefined}>Today</a>
-          <a class="chip" href={link({ view: null, date: addDays(today, 1), q: null })} aria-current={!f.q && f.view === "day" && f.date === addDays(today, 1) ? "true" : undefined}>Tomorrow</a>
-          <a class="chip" href={link({ view: "week", date: f.view === "week" ? f.date : today, q: null })} aria-current={!f.q && f.view === "week" ? "true" : undefined}>Week</a>
-          <a class="chip" href={link({ view: "upcoming", date: null, q: null })} aria-current={!f.q && f.view === "upcoming" ? "true" : undefined}>Everything ahead</a>
-          <a class="chip" href={link({ view: "past", date: null, q: null })} aria-current={!f.q && f.view === "past" ? "true" : undefined}>Past</a>
-        </div>
-        {!f.q && (f.view === "day" || f.view === "week") && (
-          <div class="stepper">
-            <a class="btn ghost sm" href={link({ date: addDays(f.date, -step) })} aria-label={f.view === "week" ? "Previous week" : "Previous day"}>&larr;</a>
-            <form method="get" action="/admin/">
-              <input type="hidden" name="view" value={f.view} />
-              {f.status && <input type="hidden" name="status" value={f.status} />}
-              <label class="visually-hidden" for="jump">Go to date</label>
-              <input id="jump" name="date" type="date" value={f.date} onchange="this.form.submit()" />
-            </form>
-            <a class="btn ghost sm" href={link({ date: addDays(f.date, step) })} aria-label={f.view === "week" ? "Next week" : "Next day"}>&rarr;</a>
-          </div>
-        )}
-      </div>
-
-      {dbError && <p class="notice warn" style="margin-bottom:18px">{dbError}</p>}
-      <p id="flash" class="notice ok" role="status" hidden></p>
-
-      <div class="diarysum">
-        <h2>{heading}</h2>
-        <p class="hint">
-          {rows.length}{rows.length === LIMIT ? "+" : ""} {rows.length === 1 ? "booking" : "bookings"}
-          {Object.entries(counts).map(([s, n]) => <span class="status" data-s={s}>{n} {s}</span>)}
-          {rows.length > 0 && <a href={exportHref} class="exportlink">Download as a spreadsheet (CSV)</a>}
-        </p>
-      </div>
-
-      {
-        !dbError && rows.length === 0 && groups.length === 0 && (
-          <p class="notice info">{f.q ? "Nothing matches that search." : "Nothing in the diary here."}</p>
-        )
-      }
-
-      {
-        groups.map((g) => (
-          <section class="diarygroup">
-            <h3>
-              {g.title}
-              {g.sub && <span class="hint">{g.sub}</span>}
-            </h3>
-            {g.rows.length === 0 && <p class="hint empty">Nothing booked.</p>}
-            <div class="adminlist">
-              {g.rows.map((b) => (
-                <article class="adminrow" data-ref={b.ref} data-cancelled={b.status === "cancelled" ? "" : undefined}>
-                  <div class="top">
-                    <span class="ref">{b.ref}</span>
-                    <span class="status" data-s={b.status} data-chip>{b.status}</span>
-                  </div>
-                  <p class="who">
-                    {b.name} · <a href={telHref(b.phone)}>{b.phone}</a>
-                  </p>
-                  <p class="where">
-                    <a href={mapHref(b)} target="_blank" rel="noopener">{b.address}, {b.postcode}</a>
-                  </p>
-                  <p class="whenline">
-                    {longDate(b.date)} · {slotLabel(b.slot)}
-                  </p>
-                  {b.notes && <p class="custnote"><span class="hint">Their note:</span> “{b.notes}”</p>}
-                  {b.staff_notes && <p class="staffnote" data-staffnote-view>{b.staff_notes}</p>}
-                  <p class="meta">
-                    <a href={`mailto:${b.email}`}>{b.email}</a>
-                    {b.referred_by && <> · referred by <span class="mono">{b.referred_by}</span></>}
-                    {b.code && <> · their code <span class="mono">{b.code}</span> (used {b.redemptions ?? 0})</>}
-                    · booked {when(b.created_at)}
-                    {b.reminded_at && <> · reminder sent</>}
-                  </p>
-                  {b.estimate_code && (
-                    <EstimateSummary
-                      code={b.estimate_code}
-                      input={b.est_input as EstimateInputRow | null}
-                      result={b.est_result as Estimate | null}
-                    />
-                  )}
-
-                  <div class="quick">
-                    <label for={`s-${b.ref}`} class="hint">Status</label>
-                    <select id={`s-${b.ref}`} data-status-for={b.ref} disabled={b.status === "cancelled"}>
-                      {b.status === "cancelled" && <option selected>cancelled</option>}
-                      {OPEN_STATUSES.map((s) => (
-                        <option value={s} selected={s === b.status}>{s}</option>
-                      ))}
-                    </select>
-                    <span class="hint" data-saved-for={b.ref} role="status" aria-live="polite" />
-                  </div>
-
-                  <details class="manage">
-                    <summary>Manage booking</summary>
-                    <div class="panes">
-                      <form class="pane" data-action="notes">
-                        <label for={`n-${b.ref}`}>Shop notes <span class="hint">, never shown to the customer</span></label>
-                        <textarea id={`n-${b.ref}`} name="notes" rows="3" maxlength="2000">{b.staff_notes ?? ""}</textarea>
-                        <button class="btn ghost sm" type="submit">Save notes</button>
-                      </form>
-
-                      {b.status !== "cancelled" && (
-                        <form class="pane" data-action="reschedule">
-                          <p class="panetitle">Move to another time</p>
-                          <div class="row">
-                            <div class="field">
-                              <label for={`d-${b.ref}`}>Date</label>
-                              <input id={`d-${b.ref}`} name="date" type="date" min={today} value={b.date} required />
-                            </div>
-                            <div class="field">
-                              <label for={`w-${b.ref}`}>Window</label>
-                              <select id={`w-${b.ref}`} name="slot">
-                                {SLOTS.map((s) => <option value={s.key} selected={s.key === b.slot}>{s.title} ({s.when})</option>)}
-                              </select>
-                            </div>
-                          </div>
-                          <label class="checkrow"><input type="checkbox" name="notify" checked /> Email the customer the new time</label>
-                          <label class="checkrow"><input type="checkbox" name="overbook" /> Overbook if the window is full</label>
-                          <button class="btn ghost sm" type="submit">Move booking</button>
-                        </form>
-                      )}
-
-                      {b.status === "fitted" && (
-                        <form class="pane" data-action="thanks">
-                          <p class="panetitle">After the fitting</p>
-                          <p class="hint">Care tips and their referral code.</p>
-                          <button class="btn ghost sm" type="submit">Send the thank-you email</button>
-                        </form>
-                      )}
-
-                      {b.referred_by && (
-                        <form class="pane" data-action="reward">
-                          <p class="panetitle">Referral</p>
-                          <label class="checkrow">
-                            <input type="checkbox" name="earned" checked={Number(b.reward_earned) === 1} />
-                            This job is paid, so {b.referred_by}'s owner has earned their 20%
-                          </label>
-                          <button class="btn ghost sm" type="submit">Save</button>
-                        </form>
-                      )}
-
-                      {b.status !== "cancelled" ? (
-                        <form class="pane danger" data-action="cancel">
-                          <p class="panetitle">Cancel</p>
-                          <div class="field">
-                            <label for={`r-${b.ref}`}>Reason <span class="hint">, for the history, optional</span></label>
-                            <input id={`r-${b.ref}`} name="reason" maxlength="300" />
-                          </div>
-                          <label class="checkrow"><input type="checkbox" name="notify" checked /> Email the customer</label>
-                          <button class="btn ghost sm" type="submit">Cancel this booking</button>
-                        </form>
-                      ) : (
-                        <form class="pane" data-action="reinstate">
-                          <p class="panetitle">Cancelled</p>
-                          <label class="checkrow"><input type="checkbox" name="overbook" /> Overbook if the window has filled</label>
-                          <button class="btn ghost sm" type="submit">Reinstate it</button>
-                        </form>
-                      )}
-
-                      {b.status !== "cancelled" && (
-                        <form class="pane" data-action="resend">
-                          <p class="panetitle">Lost the email?</p>
-                          <button class="btn ghost sm" type="submit">Resend their confirmation</button>
-                        </form>
-                      )}
-
-                      <p class="hint" data-pane-msg role="status" aria-live="polite" />
-
-                      <div class="history">
-                        <p class="panetitle">History</p>
-                        <ol>
-                          <li><time>{when(b.created_at)}</time> Booked on the website</li>
-                          {(events.get(b.ref) ?? []).map((e) => (
-                            <li><time>{when(e.at)}</time> {e.what} <span class="hint">, {e.actor}</span></li>
-                          ))}
-                        </ol>
-                      </div>
-                    </div>
-                  </details>
-                </article>
-              ))}
-            </div>
-          </section>
-        ))
-      }
+<Admin title={owner ? "Bookings" : "My jobs"} current="bookings">
+  <div class="pagehead">
+    <div>
+      <h1>{owner ? "Bookings" : "My jobs"}</h1>
+      <p class="sub">{longDate(today)}</p>
+    </div>
+    <div class="actions">
+      {canBook(me) && <a class="btn yellow sm" href="/admin/bookings/new/">+ Add a booking</a>}
+      {owner && rows.length > 0 && <a class="btn ghost sm" href={`/admin/export.csv${Astro.url.search}`}>Download CSV</a>}
     </div>
   </div>
 
+  {dbError && <p class="notice warn">{dbError}</p>}
+  <p id="flash" class="notice ok" role="status" hidden></p>
+
+  <div class="tiles">
+    <a class="tile" href={link({ view: null, date: null, q: null, status: null, who: null })}>
+      <b>{counts.today}</b><span>{owner ? "measures today" : "jobs today"}</span>
+    </a>
+    <a class="tile" href={link({ view: null, date: tomorrow, q: null, status: null, who: null })}>
+      <b>{counts.tomorrow}</b><span>tomorrow</span>
+    </a>
+    {owner ? (
+      <>
+        <a class={`tile${counts.unrung ? " hot" : ""}`} href={link({ view: "upcoming", date: null, q: null, status: "new", who: null })}>
+          <b>{counts.unrung}</b><span>not rung yet</span>
+        </a>
+        <a class={`tile${counts.unassigned ? " hot" : ""}`} href={link({ view: "upcoming", date: null, q: null, status: null, who: "none" })}>
+          <b>{counts.unassigned}</b><span>nobody going yet</span>
+        </a>
+        <a class={`tile${quotesWaiting ? " hot" : ""}`} href="/admin/quotes/">
+          <b>{quotesWaiting}</b><span>quotes to approve</span>
+        </a>
+      </>
+    ) : (
+      <>
+        <a class="tile" href={link({ view: "upcoming", date: null, q: null, status: null, who: null })}>
+          <b>{counts.ahead}</b><span>coming up</span>
+        </a>
+        <a class={`tile${quotesWaiting ? " hot" : ""}`} href="/admin/quotes/">
+          <b>{quotesWaiting}</b><span>quotes sent back</span>
+        </a>
+      </>
+    )}
+  </div>
+
+  <form method="get" action="/admin/" role="search" class="searchbar">
+    <label class="visually-hidden" for="q">Search every booking</label>
+    <input id="q" name="q" type="search" value={f.q} placeholder="Search name, phone, postcode, email or QC- reference" />
+    <label class="visually-hidden" for="status">Status</label>
+    <select id="status" name="status" onchange="this.form.submit()">
+      <option value="" selected={f.status === ""}>All but cancelled</option>
+      <option value="open" selected={f.status === "open"}>Still to do</option>
+      {OPEN_STATUSES.map((s) => <option value={s} selected={f.status === s}>{statusLabel(s)}</option>)}
+      <option value="cancelled" selected={f.status === "cancelled"}>Cancelled</option>
+    </select>
+    {owner && (
+      <>
+        <label class="visually-hidden" for="who">Who's going</label>
+        <select id="who" name="who" onchange="this.form.submit()">
+          <option value="" selected={f.who === ""}>Everyone</option>
+          <option value="none" selected={f.who === "none"}>Nobody yet</option>
+          {team.map((t) => <option value={t.id} selected={f.who === String(t.id)}>{t.name}</option>)}
+        </select>
+      </>
+    )}
+    <input type="hidden" name="view" value={f.view} />
+    {f.view !== "upcoming" && f.view !== "past" && <input type="hidden" name="date" value={f.date} />}
+    <button class="btn sm" type="submit">Search</button>
+  </form>
+
+  <div class="pagehead" style="margin-bottom:12px">
+    <nav class="subtabs" style="margin:0" aria-label="Which bookings">
+      <a href={link({ view: null, date: null, q: null })} aria-current={chip(!f.q && f.view === "day" && f.date === today)}>Today</a>
+      <a href={link({ view: null, date: tomorrow, q: null })} aria-current={chip(!f.q && f.view === "day" && f.date === tomorrow)}>Tomorrow</a>
+      <a href={link({ view: "week", date: f.view === "week" ? f.date : today, q: null })} aria-current={chip(!f.q && f.view === "week")}>Week</a>
+      <a href={link({ view: "upcoming", date: null, q: null })} aria-current={chip(!f.q && f.view === "upcoming")}>Everything ahead</a>
+      <a href={link({ view: "past", date: null, q: null })} aria-current={chip(!f.q && f.view === "past")}>Past</a>
+    </nav>
+    {!f.q && (f.view === "day" || f.view === "week") && (
+      <div class="stepper">
+        <a class="btn ghost sm" href={link({ date: addDays(f.date, -step) })} aria-label={f.view === "week" ? "Previous week" : "Previous day"}>&larr;</a>
+        <form method="get" action="/admin/">
+          <input type="hidden" name="view" value={f.view} />
+          {f.status && <input type="hidden" name="status" value={f.status} />}
+          {f.who && <input type="hidden" name="who" value={f.who} />}
+          <label class="visually-hidden" for="jump">Go to date</label>
+          <input id="jump" name="date" type="date" value={f.date} onchange="this.form.submit()" />
+        </form>
+        <a class="btn ghost sm" href={link({ date: addDays(f.date, step) })} aria-label={f.view === "week" ? "Next week" : "Next day"}>&rarr;</a>
+      </div>
+    )}
+  </div>
+
+  <h2 style="margin:6px 2px 12px">
+    {heading}
+    <span class="hint" style="font-weight:400"> · {rows.length}{rows.length === LIMIT ? "+" : ""} {rows.length === 1 ? "booking" : "bookings"}</span>
+  </h2>
+
+  {holiday && (
+    <p class="notice info">
+      {holiday.opens ? `${holiday.label}: shorter hours, ${holiday.opens} to ${holiday.closes}.` : `${holiday.label}: the shop is closed, so customers can't book this day.`}
+    </p>
+  )}
+
+  {!dbError && rows.length === 0 && (f.view !== "day" || f.q) && (
+    <p class="box empty">{f.q ? "Nothing matches that search." : "Nothing here."}</p>
+  )}
+
+  {groups.map((g) => (
+    <section class="daygroup">
+      <div class="dayhead">
+        <h2>{g.title}</h2>
+        {g.sub && <span class="hint">{g.sub}</span>}
+      </div>
+      {g.rows.length === 0 ? (
+        <p class="box empty" style="padding:14px">Nothing booked.</p>
+      ) : (
+        <div class="blist">
+          {g.rows.map((b) => (
+            <a class="brow" href={`/admin/bookings/${b.ref}/`} data-ref={b.ref} data-cancelled={b.status === "cancelled" ? "" : undefined}>
+              <span class="when">
+                <b>{slotTitle(b.slot)?.title ?? b.slot}</b>
+                {f.view === "day" && !f.q ? slotTitle(b.slot)?.when : shortDate(b.date).replace(/^\w+ /, "")}
+              </span>
+              <span class="main">
+                <span class="name">{b.name}</span>
+                <span class="line">{b.postcode} · {b.address}</span>
+              </span>
+              <span class="side">
+                {b.source && b.source !== "website" && <span class="flag">{b.source === "phone" ? "By phone" : b.source === "shop" ? "In shop" : "By staff"}</span>}
+                {b.quote_status && <span class="flag q">Quote: {quoteStatusLabel(b.quote_status).toLowerCase()}</span>}
+                <span class="status" data-s={b.status}>{statusLabel(b.status)}</span>
+                {owner &&
+                  (b.assigned_name ? (
+                    <span class="who-badge" title={`${b.assigned_name} is going`}>{initials(b.assigned_name)}</span>
+                  ) : (
+                    <span class="who-badge none" title="Nobody going yet">?</span>
+                  ))}
+              </span>
+            </a>
+          ))}
+        </div>
+      )}
+    </section>
+  ))}
+
   <script>
-    type Reply = { ok?: boolean; message?: string; error?: string; booking?: { status: string } };
-
-    async function change(ref: string, body: Record<string, unknown>): Promise<Reply> {
-      const res = await fetch(`/api/admin/bookings/${ref}`, {
-        method: "POST",
-        headers: { "content-type": "application/json", accept: "application/json" },
-        body: JSON.stringify(body),
-      });
-      if (res.status === 401) {
-        location.href = `/admin/login/?next=${encodeURIComponent(location.pathname + location.search)}`;
-        return {};
-      }
-      const out = (await res.json().catch(() => ({}))) as Reply;
-      if (!res.ok) throw new Error(out.error ?? "That didn't save. Try again.");
-      return out;
-    }
-
-    // A message that survives the reload after a bigger change.
-    const flash = document.getElementById("flash")!;
-    try {
-      const msg = sessionStorage.getItem("diary-flash");
-      if (msg) {
-        flash.textContent = msg;
-        flash.hidden = false;
-        sessionStorage.removeItem("diary-flash");
-      }
-    } catch {
-      /* private mode: no flash, no harm */
-    }
-    const reloadWith = (msg: string) => {
-      try {
-        sessionStorage.setItem("diary-flash", msg);
-      } catch {
-        /* still reload */
-      }
-      location.reload();
-    };
-
-    // Changing the status saves straight away , nobody at a counter
-    // wants to find a Save button on a phone.
-    document.querySelectorAll<HTMLSelectElement>("[data-status-for]").forEach((sel) => {
-      let was = sel.value;
-      sel.addEventListener("change", async () => {
-        const ref = sel.dataset.statusFor!;
-        const note = document.querySelector<HTMLElement>(`[data-saved-for="${ref}"]`)!;
-        const chip = document.querySelector<HTMLElement>(`[data-ref="${ref}"] [data-chip]`);
-        const notify = sel.value === "fitted" && confirm("Marked as fitted. Send the customer the thank-you email now?");
-        note.textContent = "Saving…";
-        try {
-          const out = await change(ref, { action: "status", status: sel.value, notify });
-          was = sel.value;
-          if (chip) {
-            chip.textContent = sel.value;
-            chip.dataset.s = sel.value;
-          }
-          note.textContent = out.message ?? "Saved";
-          window.setTimeout(() => (note.textContent = ""), 2500);
-        } catch (e) {
-          sel.value = was;
-          note.textContent = (e as Error).message;
-        }
-      });
-    });
-
-    document.querySelectorAll<HTMLFormElement>("form[data-action]").forEach((form) => {
-      form.addEventListener("submit", async (ev) => {
-        ev.preventDefault();
-        const row = form.closest<HTMLElement>("[data-ref]")!;
-        const ref = row.dataset.ref!;
-        const msg = row.querySelector<HTMLElement>("[data-pane-msg]")!;
-        const kind = form.dataset.action!;
-        const data = new FormData(form);
-        const on = (k: string) => data.get(k) === "on";
-
-        let body: Record<string, unknown>;
-        switch (kind) {
-          case "notes":
-            body = { action: "notes", notes: data.get("notes") };
-            break;
-          case "reschedule":
-            body = { action: "reschedule", date: data.get("date"), slot: data.get("slot"), notify: on("notify"), overbook: on("overbook") };
-            break;
-          case "cancel":
-            if (!confirm(`Cancel ${ref}?`)) return;
-            body = { action: "cancel", reason: data.get("reason"), notify: on("notify") };
-            break;
-          case "reinstate":
-            body = { action: "reinstate", overbook: on("overbook") };
-            break;
-          case "reward":
-            body = { action: "reward", earned: on("earned") };
-            break;
-          case "thanks":
-            body = { action: "thanks" };
-            break;
-          default:
-            body = { action: "resend" };
-        }
-
-        const button = form.querySelector<HTMLButtonElement>("button[type=submit]");
-        if (button) button.disabled = true;
-        msg.textContent = "Saving…";
-        try {
-          const out = await change(ref, body);
-          if (["reschedule", "cancel", "reinstate"].includes(kind)) {
-            reloadWith(`${ref}: ${out.message ?? "Saved."}`);
-            return;
-          }
-          if (kind === "notes") {
-            let view = row.querySelector<HTMLElement>("[data-staffnote-view]");
-            const text = String(data.get("notes") ?? "").trim();
-            if (!view && text) {
-              view = document.createElement("p");
-              view.className = "staffnote";
-              view.dataset.staffnoteView = "";
-              row.querySelector(".meta")!.before(view);
-            }
-            if (view) {
-              view.textContent = text;
-              view.hidden = !text;
-            }
-          }
-          msg.textContent = out.message ?? "Saved.";
-        } catch (e) {
-          msg.textContent = (e as Error).message;
-        } finally {
-          if (button) button.disabled = false;
-        }
-      });
-    });
+    import { showFlash } from "../../scripts/admin.ts";
+    showFlash();
   </script>
-</Base>
+</Admin>

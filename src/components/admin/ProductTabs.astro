@@ -1,0 +1,19 @@
+---
+// The tabs inside Products: the ranges, all their prices on one page,
+// the fitting prices, the offer codes, and the website's own pictures.
+interface Props {
+  current: "ranges" | "prices" | "rates" | "offers" | "website";
+}
+const { current } = Astro.props;
+const tabs = [
+  { key: "ranges", href: "/admin/products/", label: "Ranges" },
+  { key: "prices", href: "/admin/products/prices/", label: "Quick prices" },
+  { key: "rates", href: "/admin/products/rates/", label: "Fitting prices" },
+  { key: "offers", href: "/admin/products/offers/", label: "Offer codes" },
+  { key: "website", href: "/admin/products/website/", label: "Website photos & email" },
+];
+---
+
+<nav class="subtabs" aria-label="Products">
+  {tabs.map((t) => <a href={t.href} aria-current={t.key === current ? "page" : undefined}>{t.label}</a>)}
+</nav>

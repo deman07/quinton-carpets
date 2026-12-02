@@ -17,7 +17,8 @@
 import { db, hasDatabase } from "./db.ts";
 import { PRICES, type RateCard } from "../pricing.ts";
 import { gradeShort, isHard, type Range } from "../ranges.ts";
-import type { SlotKey } from "../dates.ts";
+import { DEFAULT_WEEK, HORIZON_DAYS, addDaysISO, todayISO, type Closure, type DayHours, type DiaryRules, type SlotKey } from "../dates.ts";
+import { normaliseWeek } from "../hours.ts";
 
 const CACHE_MS = 30_000;
 
@@ -37,6 +38,16 @@ async function cached<T>(key: string, load: () => Promise<T>): Promise<T> {
     }
     throw err;
   }
+}
+
+/**
+ * Drops the server's copy, so a change made in the diary shows on the
+ * very next page rather than up to thirty seconds later. With no key,
+ * everything goes.
+ */
+export function forget(...keys: Array<"ranges" | "rates" | "settings" | "closures">): void {
+  if (!keys.length) cache.clear();
+  for (const k of keys) cache.delete(k);
 }
 
 /* ---------------- ranges ---------------- */
@@ -158,6 +169,12 @@ export interface Settings {
   ogImage: string;
   /** Aman's photo for About Us on the home page; null shows the section without one. */
   aboutPhoto: string | null;
+  /** The shop's week, Sunday first: opening hours and the measure windows each day offers. */
+  week: DayHours[];
+  /** How many days ahead a customer can book. */
+  horizonDays: number;
+  /** How long a quotation stands, in days. */
+  quoteValidDays: number;
 }
 
 /** What the site uses until the settings row says otherwise. Matches the column defaults. */
@@ -175,6 +192,9 @@ export const DEFAULT_SETTINGS: Settings = {
   ogImage: "/og.jpg",
   // Aman's photo, in public/. settings.about_photo replaces it.
   aboutPhoto: "/about-aman.jpg",
+  week: DEFAULT_WEEK,
+  horizonDays: HORIZON_DAYS,
+  quoteValidDays: 30,
 };
 
 type SettingsRow = {
@@ -190,6 +210,9 @@ type SettingsRow = {
   photo_vinyl: string;
   og_image: string;
   about_photo: string | null;
+  week_hours?: unknown;
+  horizon_days?: number;
+  quote_valid_days?: number;
 };
 
 const blankToNull = (v: string | null) => v?.trim() || null;
@@ -218,10 +241,64 @@ export async function getSettings(): Promise<Settings> {
         },
         ogImage: r.og_image,
         aboutPhoto: blankToNull(r.about_photo ?? null) ?? DEFAULT_SETTINGS.aboutPhoto,
+        week: r.week_hours ? normaliseWeek(r.week_hours) : DEFAULT_WEEK,
+        horizonDays: Number(r.horizon_days ?? HORIZON_DAYS),
+        quoteValidDays: Number(r.quote_valid_days ?? 30),
       };
     });
   } catch (err) {
     console.error("could not read settings; using the defaults", err);
     return DEFAULT_SETTINGS;
   }
+}
+
+/* ---------------- holidays and the diary's rules ---------------- */
+
+type ClosureRow = {
+  id: number;
+  label: string;
+  date_from: string;
+  date_to: string;
+  opens: string | null;
+  closes: string | null;
+  notice_days: number;
+  message: string | null;
+};
+
+export const toClosure = (r: ClosureRow): Closure => ({
+  id: r.id,
+  label: r.label,
+  from: r.date_from,
+  to: r.date_to,
+  opens: r.opens,
+  closes: r.closes,
+  noticeDays: Number(r.notice_days),
+  message: r.message,
+});
+
+/**
+ * Holidays that have not finished yet (and a week back, so the diary
+ * can still say why last Friday was closed). Never fails: a database
+ * having a bad moment means no holidays, not a broken booking page.
+ */
+export async function getClosures(): Promise<Closure[]> {
+  if (!hasDatabase()) return [];
+  try {
+    return await cached("closures", async () => {
+      const { results } = await db
+        .prepare(`SELECT * FROM closures WHERE date_to >= ?1 ORDER BY date_from`)
+        .bind(addDaysISO(todayISO(), -7))
+        .all<ClosureRow>();
+      return results.map(toClosure);
+    });
+  } catch (err) {
+    console.error("could not read the holidays", err);
+    return [];
+  }
+}
+
+/** Everything the booking calendar needs to know about when the shop measures. */
+export async function getDiaryRules(): Promise<DiaryRules> {
+  const [s, closures] = await Promise.all([getSettings(), getClosures()]);
+  return { week: s.week, closures, horizonDays: s.horizonDays };
 }

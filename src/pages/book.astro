@@ -8,11 +8,13 @@ import {
   isBookableDate,
   isBookableSlot,
   isDayFull,
+  isDayClosed,
   addDaysISO,
   slotKey,
-  HORIZON_DAYS,
 } from "../lib/dates.ts";
 import { fullSlots } from "../lib/server/availability.ts";
+import { getDiaryRules } from "../lib/server/catalogue.ts";
+import { hoursSentence } from "../lib/hours.ts";
 
 // Rendered on demand: "today" has to be today, and the date picker
 // has to work with JavaScript switched off.
@@ -20,18 +22,21 @@ export const prerender = false;
 
 const params = Astro.url.searchParams;
 const today = todayISO();
-const full = await fullSlots(today, addDaysISO(today, HORIZON_DAYS));
+const rules = await getDiaryRules();
+const full = await fullSlots(today, addDaysISO(today, rules.horizonDays));
 
 // The clicked day button submits after the hidden input, so the last
 // `d` on the query string is the one the customer meant.
 const dValues = params.getAll("d");
 const rawDate = dValues[dValues.length - 1] ?? "";
 const selected =
-  rawDate && isBookableDate(rawDate) && !isDayFull(rawDate, full) ? rawDate : null;
+  rawDate && isBookableDate(rawDate, undefined, rules) && !isDayClosed(rawDate, rules) && !isDayFull(rawDate, full, rules)
+    ? rawDate
+    : null;
 
 const rawSlot = params.get("slot") ?? "";
 const selectedSlot =
-  selected && isBookableSlot(selected, rawSlot) && !full.has(slotKey(selected, rawSlot))
+  selected && isBookableSlot(selected, rawSlot, undefined, rules) && !full.has(slotKey(selected, rawSlot))
     ? rawSlot
     : null;
 
@@ -146,7 +151,7 @@ void parseISO; // exported for the calendar; referenced here for clarity
 
           <fieldset style="margin:26px 0 0">
             <legend class="eyebrow" style="margin-bottom:14px">Pick a day</legend>
-            <Calendar selected={selected} selectedSlot={selectedSlot} view={view} full={full} />
+            <Calendar selected={selected} selectedSlot={selectedSlot} view={view} full={full} rules={rules} />
             <input type="hidden" name="date" id="bDate" value={selected ?? ""} />
             <input type="hidden" name="slot" id="bSlot" value={selectedSlot ?? ""} />
             <span
@@ -183,8 +188,8 @@ void parseISO; // exported for the calendar; referenced here for clarity
 
       <p class="hint" style="margin-top:26px">
         Would rather just ring? The shop is on
-        <a href={BUSINESS.phoneHref}>{BUSINESS.phone}</a>, Mon–Sat 10am–6pm and Sunday
-        10am–4pm. No need to book an appointment either , just pop in.
+        <a href={BUSINESS.phoneHref}>{BUSINESS.phone}</a>, {hoursSentence(rules.week)}. No need to
+        book an appointment either , just pop in.
       </p>
     </div>
   </div>

@@ -1,0 +1,287 @@
+---
+/**
+ * /admin/products/:id/ , everything about one range. /admin/products/new/
+ * makes one (?from=<id> starts it as a copy). Owner only.
+ *
+ * A plain form posting back here, so it works without JavaScript; the
+ * script adds photo uploads, the shade tiles and adding several shade
+ * photos at once. Saved, the change is on the site at once.
+ */
+import Admin from "../../../layouts/Admin.astro";
+import { db } from "../../../lib/server/db.ts";
+import { forget } from "../../../lib/server/catalogue.ts";
+import { MATERIALS_ALL, PILES, PILE_LABEL, rangeById, readRangeForm, saveRange, type RangeRecord } from "../../../lib/server/products.ts";
+import { ROOMS } from "../../../lib/ranges.ts";
+import { isMedia } from "../../../lib/photo.ts";
+
+export const prerender = false;
+
+const param = String(Astro.params.id ?? "");
+const isNew = param === "new";
+let error = "";
+
+const blank: RangeRecord = {
+  id: "", name: "", material: "Carpet", spec: "", price: null, grade: "", rooms: [], widths: [4, 5], pile: "twist",
+  colours: ["#B8AE9C", "#8E8474"], photo_url: null, sort_order: 50, showcase: null, description: "", active: true,
+  brand: null, category: null, features: [], colour_names: [], colour_photos: [], sample_url: null, price_from: false,
+};
+
+let r: RangeRecord | null = isNew ? blank : await rangeById(param);
+if (isNew && Astro.url.searchParams.get("from")) {
+  const from = await rangeById(Astro.url.searchParams.get("from")!);
+  if (from) r = { ...from, id: "", name: `${from.name} (copy)`, showcase: null, active: false };
+}
+
+if (Astro.request.method === "POST" && (r || isNew)) {
+  const form = await Astro.request.formData();
+  const action = String(form.get("action") ?? "save");
+  if (action === "delete" && !isNew) {
+    await db.prepare(`DELETE FROM ranges WHERE id = ?1`).bind(param).run();
+    forget("ranges");
+    return Astro.redirect(`/admin/products/?done=${encodeURIComponent(`${r!.name} deleted.`)}`, 303);
+  }
+  if (!isNew) form.set("id", param);
+  const read = readRangeForm(form, isNew);
+  if (!read.ok) {
+    error = read.error;
+    Astro.response.status = 400;
+  } else {
+    if (isNew && (await rangeById(read.value.id))) {
+      error = `There's already a range at /ranges/${read.value.id}/. Change the web address.`;
+      Astro.response.status = 400;
+    } else {
+      try {
+        await saveRange(read.value, isNew ? null : param);
+        forget("ranges");
+        return Astro.redirect(`/admin/products/${read.value.id}/?done=${encodeURIComponent(isNew ? "Range added." : "Saved. It's on the website now.")}`, 303);
+      } catch (err) {
+        console.error("range save failed", err);
+        error = "That didn't save. Check the details and try again.";
+        Astro.response.status = 500;
+      }
+    }
+  }
+  // Show what they typed, not what was there before.
+  if (error && read.ok) r = read.value;
+}
+
+if (!r) Astro.response.status = 404;
+const doneMsg = Astro.url.searchParams.get("done")?.slice(0, 200) ?? "";
+const pic = (src: string | null | undefined, w = 320) => (src ? (isMedia(src) ? `${src}?w=${w}` : src) : "");
+const shades = r ? r.colour_names.map((n, i) => ({ name: n, photo: r!.colour_photos[i] ?? "" })) : [];
+---
+
+<Admin title={r ? (isNew ? "Add a range" : r.name) : "Range not found"} current="products" width={1000}>
+  <a class="crumb" href="/admin/products/">&larr; Products</a>
+  {!r ? (
+    <p class="box empty">There's no range at that address. <a href="/admin/products/">Back to the list</a>.</p>
+  ) : (
+    <>
+      <div class="pagehead">
+        <div>
+          <h1>{isNew ? "Add a range" : r.name}</h1>
+          {!isNew && (
+            <p class="sub">
+              <a href={`/ranges/${r.id}/`} target="_blank" rel="noopener">quintoncarpets.com/ranges/{r.id}/ ↗</a>
+              {!r.active && " · hidden from the website"}
+            </p>
+          )}
+        </div>
+        {!isNew && (
+          <div class="actions">
+            <a class="btn ghost sm" href={`/admin/products/new/?from=${r.id}`}>Duplicate</a>
+          </div>
+        )}
+      </div>
+
+      {doneMsg && <p class="notice ok" role="status">{doneMsg}</p>}
+      {error && <p class="notice warn" role="alert">{error}</p>}
+
+      <form method="post" class="stack" id="rangeform" novalidate>
+        <input type="hidden" name="action" value="save" />
+
+        <section class="box">
+          <h2>The basics</h2>
+          <div class="formgrid" style="margin-top:12px">
+            <div class="field wide"><label for="name">Name</label><input id="name" name="name" value={r.name} maxlength="80" required /></div>
+            <div class="field">
+              <label for="material">What is it</label>
+              <select id="material" name="material">
+                {MATERIALS_ALL.map((m) => <option value={m} selected={r!.material === m}>{m}</option>)}
+              </select>
+            </div>
+            <div class="field"><label for="brand">Brand <span class="hint">· the maker, e.g. Cormar</span></label><input id="brand" name="brand" value={r.brand ?? ""} maxlength="60" /></div>
+            <div class="field"><label for="category">Family <span class="hint">· e.g. Easy Clean</span></label><input id="category" name="category" value={r.category ?? ""} maxlength="60" /></div>
+            <div class="field"><label for="grade">Grade <span class="hint">· e.g. Heavy domestic · Class 23</span></label><input id="grade" name="grade" value={r.grade} maxlength="80" /></div>
+            <div class="field wide"><label for="spec">Spec line <span class="hint">· in a fitter's words</span></label><input id="spec" name="spec" value={r.spec} maxlength="160" placeholder="80/20 wool-rich twist pile" /></div>
+            <div class="field wide"><label for="description">Description</label><textarea id="description" name="description" rows="4" maxlength="2000">{r.description}</textarea></div>
+          </div>
+        </section>
+
+        <section class="box">
+          <h2>Price</h2>
+          <div class="formgrid" style="margin-top:12px">
+            <div class="field">
+              <label for="price">Guide price, £ per m² <span class="hint">· supply only</span></label>
+              <input id="price" name="price" type="number" step="0.01" min="0.01" inputmode="decimal" value={r.price ?? ""} placeholder="Empty: price coming soon" />
+            </div>
+            <div class="field" style="justify-content:flex-end">
+              <label class="checkrow" style="padding-bottom:12px"><input type="checkbox" name="price_from" checked={r.price_from} /> Show it as "from £…"</label>
+            </div>
+          </div>
+          <p class="hint">Without a price it shows as "price coming soon" and can't be picked in the instant estimate.</p>
+        </section>
+
+        <section class="box">
+          <h2>Photo</h2>
+          <div class="photoedit" data-upload data-kind="square" data-label={`${r.name || "New range"}, main photo`} style="margin-top:12px">
+            {r.photo_url ? <img class="pic" src={pic(r.photo_url)} alt="" /> : <span class="pic blank">No photo: the texture shows instead</span>}
+            <div>
+              <p class="hint" style="margin-bottom:8px">A close-up, cropped square. Any phone photo will do: it's straightened and sized for you.</p>
+              <div class="acts">
+                <label class="btn ghost sm">
+                  {r.photo_url ? "Change photo" : "Upload a photo"}
+                  <input type="file" accept="image/*" data-file />
+                </label>
+                <button class="linkbtn" type="button" data-clear hidden={!r.photo_url}>Remove</button>
+                <span class="msg" data-msg role="status" aria-live="polite"></span>
+              </div>
+              <input type="hidden" name="photo_url" value={r.photo_url ?? ""} data-value />
+            </div>
+          </div>
+        </section>
+
+        <section class="box">
+          <div class="boxhead">
+            <div>
+              <h2>Shades</h2>
+              <p class="hint" style="margin-top:4px">Each colour, with its swatch photo. Tap a tile to change its photo. They show in this order.</p>
+            </div>
+            <div class="formacts" style="margin:0">
+              <label class="btn ghost sm">
+                Add several photos at once
+                <input type="file" accept="image/*" multiple data-bulk style="position:absolute; width:1px; height:1px; opacity:0" />
+              </label>
+              <button class="btn ghost sm" type="button" data-addshade>+ Add a shade</button>
+            </div>
+          </div>
+          <p class="msg" data-bulkmsg role="status" aria-live="polite"></p>
+          <div class="shadeedit" data-shades>
+            {shades.map((s) => (
+              <div class="shadecard" data-shade>
+                <label class="sw" title="Change the photo">
+                  {s.photo ? <img src={pic(s.photo, 240)} alt="" /> : <span class="tint" style="background:var(--surface-2)"></span>}
+                  <span class="up">{s.photo ? "Change" : "Add photo"}</span>
+                  <input type="file" accept="image/*" data-shadefile />
+                </label>
+                <input type="text" name="shade_name" value={s.name} aria-label="Shade name" maxlength="60" />
+                <input type="hidden" name="shade_photo" value={s.photo} />
+                <div class="row">
+                  <button class="iconb" type="button" data-move="-1" aria-label="Move earlier">←</button>
+                  <button class="iconb" type="button" data-move="1" aria-label="Move later">→</button>
+                  <span style="flex:1"></span>
+                  <button class="iconb x" type="button" data-remove aria-label="Remove this shade">✕</button>
+                </div>
+              </div>
+            ))}
+          </div>
+          {shades.length === 0 && <p class="hint" data-noshades>No shades yet.</p>}
+          <template id="shadetpl">
+            <div class="shadecard" data-shade>
+              <label class="sw" title="Add a photo">
+                <span class="tint" style="background:var(--surface-2)"></span>
+                <span class="up">Add photo</span>
+                <input type="file" accept="image/*" data-shadefile />
+              </label>
+              <input type="text" name="shade_name" value="" aria-label="Shade name" maxlength="60" placeholder="Shade name" />
+              <input type="hidden" name="shade_photo" value="" />
+              <div class="row">
+                <button class="iconb" type="button" data-move="-1" aria-label="Move earlier">←</button>
+                <button class="iconb" type="button" data-move="1" aria-label="Move later">→</button>
+                <span style="flex:1"></span>
+                <button class="iconb x" type="button" data-remove aria-label="Remove this shade">✕</button>
+              </div>
+            </div>
+          </template>
+        </section>
+
+        <section class="box">
+          <h2>Details</h2>
+          <p class="hint" style="margin:10px 0 6px">Good for</p>
+          <div class="checks">
+            {ROOMS.map((room) => (
+              <label><input type="checkbox" name="rooms" value={room} checked={r!.rooms.includes(room)} /> {room}</label>
+            ))}
+          </div>
+          <div class="formgrid">
+            <div class="field">
+              <label for="widths">Roll widths, metres <span class="hint">· empty if sold by area</span></label>
+              <input id="widths" name="widths" value={r.widths?.join(", ") ?? ""} placeholder="4, 5" />
+            </div>
+            <div class="field">
+              <label for="texture">Texture when there's no photo</label>
+              <select id="texture" name="pile">
+                {PILES.map((p) => <option value={p} selected={r!.pile === p}>{PILE_LABEL[p]}</option>)}
+              </select>
+            </div>
+            <div class="field">
+              <span class="lbl" style="font-size:.85rem; font-weight:700">Texture colours</span>
+              <div style="display:flex; gap:6px">
+                {[0, 1, 2].map((i) => (
+                  <input type="color" name="colours" value={r!.colours[i] ?? (i === 0 ? "#B8AE9C" : "#8E8474")} aria-label={`Texture colour ${i + 1}`} style="width:52px; height:42px; padding:2px" />
+                ))}
+              </div>
+            </div>
+            <div class="field wide">
+              <label for="features">Selling points <span class="hint">· one per line, e.g. Bleach cleanable</span></label>
+              <textarea id="features" name="features" rows="3" maxlength="2000">{r.features.join("\n")}</textarea>
+            </div>
+          </div>
+        </section>
+
+        <section class="box">
+          <h2>On the website</h2>
+          <label class="checkrow" style="margin:12px 0"><input type="checkbox" name="active" checked={r.active} /> Show it on the website <span class="hint">· untick to hide it without deleting it</span></label>
+          <div class="formgrid">
+            <div class="field"><label for="sort_order">Order in the list <span class="hint">· smaller comes first</span></label><input id="sort_order" name="sort_order" type="number" value={r.sort_order} /></div>
+            <div class="field"><label for="showcase">Home banner position <span class="hint">· empty to leave out</span></label><input id="showcase" name="showcase" type="number" min="1" value={r.showcase ?? ""} /></div>
+            <div class="field wide"><label for="sample_url">Free sample link <span class="hint">· the maker's page, https://</span></label><input id="sample_url" name="sample_url" type="url" value={r.sample_url ?? ""} /></div>
+            {isNew ? (
+              <div class="field wide">
+                <label for="id">Web address <span class="hint">· made from the name if left empty</span></label>
+                <input id="id" name="id" value={r.id} pattern="[a-z0-9-]+" placeholder="hagley-twist" data-slug />
+              </div>
+            ) : (
+              <p class="hint wide">Web address: /ranges/{r.id}/ (it stays the same so links keep working).</p>
+            )}
+          </div>
+        </section>
+
+        <div class="savebar">
+          <span class="hint">{isNew ? "It goes on the website when you save, unless you untick Show it." : "Saved changes are live straight away."}</span>
+          <button class="btn yellow sm" type="submit">{isNew ? "Add range" : "Save changes"}</button>
+        </div>
+      </form>
+
+      {!isNew && (
+        <details class="fold box" style="margin-top:18px">
+          <summary>Delete this range</summary>
+          <div class="foldbody">
+            <p class="hint" style="margin-bottom:10px">
+              Gone for good, and its page stops working. Unticking "Show it on the website" hides it instead and keeps it for later.
+            </p>
+            <form method="post" onsubmit={`return confirm('Delete ${r.name.replace(/'/g, "")} for good?')`}>
+              <input type="hidden" name="action" value="delete" />
+              <button class="btn danger sm" type="submit">Delete {r.name}</button>
+            </form>
+          </div>
+        </details>
+      )}
+    </>
+  )}
+
+  <script>
+    import { initRangeEditor } from "../../../scripts/products.ts";
+    initRangeEditor();
+  </script>
+</Admin>

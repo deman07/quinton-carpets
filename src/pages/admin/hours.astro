@@ -1,0 +1,383 @@
+---
+/**
+ * /admin/hours/ , the owner's opening hours, measure windows and holidays.
+ *
+ * Plain forms posting back to this page, each redirecting afterwards
+ * so a refresh never sends one twice. A change is on the site at once:
+ * the server's copy of the settings and holidays is dropped.
+ *
+ * The week decides which windows the booking calendar offers on each
+ * day. A holiday closes the calendar on its days straight away, and
+ * puts a notice across the top of the site from notice_days before.
+ */
+import Admin from "../../layouts/Admin.astro";
+import { db } from "../../lib/server/db.ts";
+import { forget, getSettings, toClosure } from "../../lib/server/catalogue.ts";
+import {
+  DAY_NAMES,
+  SLOTS,
+  SLOT_TIMES,
+  addDaysISO,
+  longDate,
+  parseISO,
+  slotFits,
+  todayISO,
+  type Closure,
+  type DayHours,
+  type SlotKey,
+} from "../../lib/dates.ts";
+import {
+  WEEK_ORDER,
+  closureDates,
+  closureNotice,
+  isTime,
+  upcomingBankHolidays,
+} from "../../lib/hours.ts";
+
+export const prerender = false;
+
+const today = todayISO();
+let error = "";
+const done = (msg: string, hash = "") =>
+  Astro.redirect(`/admin/hours/?done=${encodeURIComponent(msg)}${hash}`, 303);
+
+if (Astro.request.method === "POST") {
+  const form = await Astro.request.formData();
+  const action = String(form.get("action") ?? "");
+  const str = (k: string, max = 200) => String(form.get(k) ?? "").trim().slice(0, max);
+  const int = (k: string) => Math.round(Number(form.get(k)));
+
+  if (action === "week") {
+    const week: DayHours[] = [];
+    for (let d = 0; d < 7; d++) {
+      const open = form.get(`open_${d}`) === "on";
+      const opens = str(`opens_${d}`, 5);
+      const closes = str(`closes_${d}`, 5);
+      const slots = form.getAll(`slots_${d}`).map(String).filter((k): k is SlotKey => SLOTS.some((s) => s.key === k));
+      if (open && (!isTime(opens) || !isTime(closes) || closes <= opens)) {
+        error = `${DAY_NAMES[d]}: the closing time has to be after the opening time.`;
+        break;
+      }
+      week.push({ open, opens: isTime(opens) ? opens : "10:00", closes: isTime(closes) ? closes : "18:00", slots: open ? slots : [] });
+    }
+    const caps = (["am", "pm", "eve"] as const).map((k) => int(`cap_${k}`));
+    const horizon = int("horizon");
+    if (!error && caps.some((n) => !(n >= 0 && n <= 20))) error = "Each window takes between 0 and 20 measures.";
+    if (!error && !(horizon >= 7 && horizon <= 365)) error = "Customers can book between 7 and 365 days ahead.";
+    if (!error) {
+      await db
+        .prepare(
+          `UPDATE settings SET week_hours = ?1::text::jsonb, capacity_am = ?2, capacity_pm = ?3, capacity_eve = ?4, horizon_days = ?5 WHERE id = 1`,
+        )
+        .bind(JSON.stringify(week), caps[0], caps[1], caps[2], horizon)
+        .run();
+      forget("settings");
+      return done("Opening hours saved. The booking calendar has the new hours now.");
+    }
+  } else if (action === "add" || action === "update" || action === "bank") {
+    const id = Number(form.get("id"));
+    const label = str("label", 60);
+    const from = str("from", 10);
+    const to = action === "bank" ? from : str("to", 10) || from;
+    const short = form.get("kind") === "short";
+    const opens = short ? str("opens", 5) : null;
+    const closes = short ? str("closes", 5) : null;
+    const notice = action === "bank" ? 14 : int("notice");
+    const message = action === "bank" ? null : str("message", 160) || null;
+    if (!label) error = "Give the holiday a name, like Christmas.";
+    else if (!parseISO(from) || !parseISO(to)) error = "Pick the dates.";
+    else if (to < from) error = "The last day can't be before the first.";
+    else if (short && (!isTime(opens) || !isTime(closes) || closes! <= opens!)) error = "Shorter hours need an opening time and a later closing time.";
+    else if (!(notice >= 0 && notice <= 120)) error = "The notice goes up between 0 and 120 days before.";
+    else {
+      if (action === "update") {
+        await db
+          .prepare(
+            `UPDATE closures SET label = ?2, date_from = ?3, date_to = ?4, opens = ?5, closes = ?6, notice_days = ?7, message = ?8 WHERE id = ?1`,
+          )
+          .bind(id, label, from, to, opens, closes, notice, message)
+          .run();
+      } else {
+        await db
+          .prepare(
+            `INSERT INTO closures (label, date_from, date_to, opens, closes, notice_days, message, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)`,
+          )
+          .bind(label, from, to, opens, closes, notice, message, new Date().toISOString())
+          .run();
+      }
+      forget("closures");
+      return done(`${label} ${action === "update" ? "updated" : "added"}.`, "#holidays");
+    }
+  } else if (action === "delete") {
+    const id = Number(form.get("id"));
+    await db.prepare(`DELETE FROM closures WHERE id = ?1`).bind(id).run();
+    forget("closures");
+    return done("Holiday removed.", "#holidays");
+  } else error = "Unknown action.";
+  if (error) Astro.response.status = 400;
+}
+
+const settings = await getSettings();
+const { results: rows } = await db
+  .prepare(`SELECT * FROM closures WHERE date_to >= ?1 ORDER BY date_from`)
+  .bind(addDaysISO(today, -60))
+  .all<Parameters<typeof toClosure>[0]>();
+const closures = rows.map(toClosure);
+
+// Bookings already sitting on each holiday, so the owner knows who to ring.
+const clashes = new Map<number, number>();
+for (const c of closures.filter((c) => c.to >= today)) {
+  const row = await db
+    .prepare(`SELECT count(*)::int AS n FROM bookings WHERE date >= ?1 AND date <= ?2 AND status <> 'cancelled'`)
+    .bind(c.from, c.to)
+    .first<{ n: number }>();
+  if (Number(row?.n)) clashes.set(c.id!, Number(row?.n));
+}
+
+const taken = new Set(closures.map((c) => c.from));
+const bank = upcomingBankHolidays(today, 400);
+const doneMsg = Astro.url.searchParams.get("done")?.slice(0, 200) ?? "";
+
+const sample: Closure = { label: "Christmas", from: `${today.slice(0, 4)}-12-25`, to: `${today.slice(0, 4)}-12-26`, opens: null, closes: null, noticeDays: 14 };
+const noticeFrom = (c: Closure) => addDaysISO(c.from, -c.noticeDays);
+---
+
+<Admin title="Opening hours" current="hours">
+  <div class="pagehead">
+    <div>
+      <h1>Opening hours</h1>
+      <p class="sub">When the shop is open, which measure windows customers can book, and holidays.</p>
+    </div>
+  </div>
+
+  {doneMsg && <p class="notice ok" role="status">{doneMsg}</p>}
+  {error && <p class="notice warn" role="alert">{error}</p>}
+
+  <form method="post" class="stack" id="weekform">
+    <input type="hidden" name="action" value="week" />
+    <section>
+      <div class="boxhead" style="margin-bottom:10px">
+        <h2>The week</h2>
+        <p class="hint">Untick a window to stop customers booking a measure in it on that day.</p>
+      </div>
+      <div class="week">
+        {WEEK_ORDER.map((d) => {
+          const day = settings.week[d]!;
+          return (
+            <div class="weekday" data-closed={day.open ? undefined : ""} data-day={d}>
+              <label class="day">
+                <input type="checkbox" name={`open_${d}`} checked={day.open} data-open />
+                {DAY_NAMES[d]}
+              </label>
+              <div class="times">
+                <label class="visually-hidden" for={`opens_${d}`}>{DAY_NAMES[d]} opens</label>
+                <input id={`opens_${d}`} name={`opens_${d}`} type="time" value={day.opens} step="900" />
+                <span aria-hidden="true">–</span>
+                <label class="visually-hidden" for={`closes_${d}`}>{DAY_NAMES[d]} closes</label>
+                <input id={`closes_${d}`} name={`closes_${d}`} type="time" value={day.closes} step="900" />
+              </div>
+              <div class="checks" role="group" aria-label={`Measure windows on ${DAY_NAMES[d]}`}>
+                {SLOTS.map((s) => (
+                  <label title={`${s.when}${slotFits(s.key, day.opens, day.closes) ? "" : " , outside these hours"}`}>
+                    <input type="checkbox" name={`slots_${d}`} value={s.key} checked={day.slots.includes(s.key)} />
+                    {s.title}
+                  </label>
+                ))}
+              </div>
+            </div>
+          );
+        })}
+      </div>
+      <p class="hint" style="margin-top:8px">
+        Windows: Morning {SLOT_TIMES.am.join("–")}, Afternoon {SLOT_TIMES.pm.join("–")}, Late {SLOT_TIMES.eve.join("–")}.
+        The hours show on the website's footer and Visit page, and on every email.
+      </p>
+    </section>
+
+    <section class="box">
+      <h2>Measures</h2>
+      <div class="formgrid">
+        {SLOTS.map((s) => (
+          <div class="field">
+            <label for={`cap_${s.key}`}>{s.title} <span class="hint">({s.when})</span></label>
+            <input id={`cap_${s.key}`} name={`cap_${s.key}`} type="number" min="0" max="20" inputmode="numeric" value={settings.capacity[s.key]} />
+          </div>
+        ))}
+        <div class="field">
+          <label for="horizon">Customers can book up to <span class="hint">(days ahead)</span></label>
+          <input id="horizon" name="horizon" type="number" min="7" max="365" inputmode="numeric" value={settings.horizonDays} />
+        </div>
+      </div>
+      <p class="hint">How many measures each window takes before it shows as fully booked. 0 stops bookings in that window on every day.</p>
+    </section>
+
+    <div class="savebar">
+      <span class="hint">Changes go live on the site as soon as you save.</span>
+      <button class="btn yellow sm" type="submit">Save opening hours</button>
+    </div>
+  </form>
+
+  <section id="holidays" class="stack" style="margin-top:28px">
+    <div class="boxhead">
+      <div>
+        <h2>Holidays</h2>
+        <p class="hint" style="margin-top:4px">
+          No measures can be booked on a holiday, and a notice goes across the top of the website
+          a fortnight before (you can change how early), until the last day.
+        </p>
+      </div>
+    </div>
+
+    {closures.length > 0 ? (
+      <div class="hlist">
+        {closures.map((c) => (
+          <div class="hrow" data-past={c.to < today ? "" : undefined}>
+            <div>
+              <p class="t">{c.label}</p>
+              <p class="d">
+                {closureDates(c)} · {c.opens && c.closes ? `open ${c.opens}–${c.closes}` : "closed all day"}
+              </p>
+              <p class="n">
+                {c.to < today
+                  ? "Over"
+                  : today >= noticeFrom(c)
+                    ? "Notice showing on the website now"
+                    : `Notice goes up on ${longDate(noticeFrom(c))}`}
+                {clashes.get(c.id!) ? (
+                  <>
+                    {" · "}
+                    <a href={`/admin/?view=week&date=${c.from}`} style="color:var(--warn); font-weight:700">
+                      {clashes.get(c.id!)} booking{clashes.get(c.id!) === 1 ? "" : "s"} already on these days
+                    </a>
+                  </>
+                ) : null}
+              </p>
+            </div>
+            <form method="post" onsubmit={`return confirm('Remove ${c.label.replace(/'/g, "")}?')`}>
+              <input type="hidden" name="action" value="delete" />
+              <input type="hidden" name="id" value={c.id} />
+              <button class="btn ghost sm" type="submit">Remove</button>
+            </form>
+            <details class="fold" style="grid-column:1/-1; margin-top:4px">
+              <summary>Change</summary>
+              <div class="foldbody">
+                <form method="post" class="holidayform">
+                  <input type="hidden" name="action" value="update" />
+                  <input type="hidden" name="id" value={c.id} />
+                  <div class="formgrid">
+                    <div class="field wide"><label for={`l${c.id}`}>Name</label><input id={`l${c.id}`} name="label" value={c.label} maxlength="60" required /></div>
+                    <div class="field"><label for={`f${c.id}`}>First day</label><input id={`f${c.id}`} name="from" type="date" value={c.from} required /></div>
+                    <div class="field"><label for={`t${c.id}`}>Last day</label><input id={`t${c.id}`} name="to" type="date" value={c.to} required /></div>
+                  </div>
+                  <div class="checks">
+                    <label><input type="radio" name="kind" value="closed" checked={!c.opens} /> Closed all day</label>
+                    <label><input type="radio" name="kind" value="short" checked={Boolean(c.opens)} /> Shorter hours</label>
+                  </div>
+                  <div class="formgrid">
+                    <div class="field"><label for={`o${c.id}`}>Opens <span class="hint">(shorter hours)</span></label><input id={`o${c.id}`} name="opens" type="time" value={c.opens ?? "10:00"} /></div>
+                    <div class="field"><label for={`c${c.id}`}>Closes <span class="hint">(shorter hours)</span></label><input id={`c${c.id}`} name="closes" type="time" value={c.closes ?? "14:00"} /></div>
+                    <div class="field"><label for={`n${c.id}`}>Show the notice this many days before</label><input id={`n${c.id}`} name="notice" type="number" min="0" max="120" value={c.noticeDays} /></div>
+                    <div class="field wide"><label for={`m${c.id}`}>Extra line on the notice <span class="hint">(optional)</span></label><input id={`m${c.id}`} name="message" value={c.message ?? ""} maxlength="160" /></div>
+                  </div>
+                  <button class="btn ghost sm" type="submit">Save changes</button>
+                </form>
+              </div>
+            </details>
+          </div>
+        ))}
+      </div>
+    ) : (
+      <p class="box empty">No holidays yet. Add Christmas below, or pick from the bank holidays.</p>
+    )}
+
+    <div class="row2">
+      <section class="box">
+        <h2>Add a holiday</h2>
+        <form method="post" id="addholiday">
+          <input type="hidden" name="action" value="add" />
+          <div class="formgrid">
+            <div class="field wide"><label for="hl">Name</label><input id="hl" name="label" placeholder="Christmas" maxlength="60" required /></div>
+            <div class="field"><label for="hf">First day</label><input id="hf" name="from" type="date" min={today} required /></div>
+            <div class="field"><label for="ht">Last day <span class="hint">(same day if one)</span></label><input id="ht" name="to" type="date" min={today} /></div>
+          </div>
+          <div class="checks">
+            <label><input type="radio" name="kind" value="closed" checked /> Closed all day</label>
+            <label><input type="radio" name="kind" value="short" /> Shorter hours</label>
+          </div>
+          <div class="formgrid" data-short hidden>
+            <div class="field"><label for="ho">Opens</label><input id="ho" name="opens" type="time" value="10:00" /></div>
+            <div class="field"><label for="hc">Closes</label><input id="hc" name="closes" type="time" value="14:00" /></div>
+          </div>
+          <div class="formgrid">
+            <div class="field"><label for="hn">Show the notice this many days before</label><input id="hn" name="notice" type="number" min="0" max="120" value="14" /></div>
+            <div class="field wide"><label for="hm">Extra line on the notice <span class="hint">(optional)</span></label><input id="hm" name="message" maxlength="160" placeholder="Merry Christmas from all of us." /></div>
+          </div>
+          <p class="hint" style="margin-bottom:6px">How the notice will read:</p>
+          <p class="preview-bar" id="noticepreview">{closureNotice(sample)}</p>
+          <div class="formacts" style="margin-top:12px"><button class="btn yellow sm" type="submit">Add holiday</button></div>
+        </form>
+      </section>
+
+      <section class="box">
+        <h2>UK bank holidays</h2>
+        <p class="hint" style="margin-bottom:10px">One click adds it as closed all day, with the notice a fortnight before.</p>
+        <div class="bankhols">
+          {bank.map((h) => (
+            <form method="post">
+              <input type="hidden" name="action" value="bank" />
+              <input type="hidden" name="label" value={h.label} />
+              <input type="hidden" name="from" value={h.date} />
+              <button type="submit" disabled={taken.has(h.date)} title={taken.has(h.date) ? "Already added" : `Add ${h.label}`}>
+                {h.label} · {closureDates({ from: h.date, to: h.date }).replace(/^\w+ /, "")} {h.date.slice(0, 4)}
+              </button>
+            </form>
+          ))}
+        </div>
+      </section>
+    </div>
+  </section>
+
+  <script>
+    import { closureNotice } from "../../lib/hours.ts";
+
+    // A closed day greys out its hours and windows.
+    document.querySelectorAll<HTMLElement>(".weekday").forEach((row) => {
+      const box = row.querySelector<HTMLInputElement>("[data-open]")!;
+      box.addEventListener("change", () => row.toggleAttribute("data-closed", !box.checked));
+    });
+
+    // Shorter hours show their times; the notice preview follows the form.
+    const add = document.querySelector<HTMLFormElement>("#addholiday");
+    if (add) {
+      const short = add.querySelector<HTMLElement>("[data-short]")!;
+      const preview = document.querySelector<HTMLElement>("#noticepreview")!;
+      const draw = () => {
+        const f = new FormData(add);
+        const isShort = f.get("kind") === "short";
+        short.hidden = !isShort;
+        const from = String(f.get("from") || "");
+        const to = String(f.get("to") || "") || from;
+        if (!from) return;
+        preview.textContent = closureNotice({
+          label: String(f.get("label") || "Holiday"),
+          from,
+          to: to < from ? from : to,
+          opens: isShort ? String(f.get("opens")) : null,
+          closes: isShort ? String(f.get("closes")) : null,
+          noticeDays: Number(f.get("notice")) || 0,
+          message: String(f.get("message") || "") || null,
+        });
+      };
+      add.addEventListener("input", draw);
+      add.addEventListener("change", draw);
+      const fromInput = add.querySelector<HTMLInputElement>("#hf")!;
+      const toInput = add.querySelector<HTMLInputElement>("#ht")!;
+      fromInput.addEventListener("change", () => {
+        toInput.min = fromInput.value;
+        if (!toInput.value || toInput.value < fromInput.value) toInput.value = fromInput.value;
+        draw();
+      });
+    }
+  </script>
+</Admin>

@@ -1,0 +1,460 @@
+---
+/**
+ * /admin/bookings/:ref/ , one booking, in full.
+ *
+ * Everybody who can see it gets the customer's details, the buttons to
+ * ring, text, email and find them, the quotation, and the history,
+ * where they can add a note. The owner also gets everything that
+ * changes the booking: status, who's going, moving it, its details,
+ * the emails, and cancelling. Staff can change the status too.
+ */
+import Admin from "../../../layouts/Admin.astro";
+import EstimateSummary from "../../../components/EstimateSummary.astro";
+import { activeStaff, eventsFor, getDiaryRow, OPEN_STATUSES, type EventRow } from "../../../lib/server/diary.ts";
+import { canSee, isOwner } from "../../../lib/server/auth.ts";
+import { db } from "../../../lib/server/db.ts";
+import { isBookingRef } from "../../../lib/codes.ts";
+import { longDate, slotLabel, todayISO, SLOTS } from "../../../lib/dates.ts";
+import { money, type Estimate, type RoomInput } from "../../../lib/pricing.ts";
+import {
+  SOURCE_LABEL,
+  STATUS_INFO,
+  mapHref,
+  quoteNumber,
+  quoteStatusLabel,
+  stamp,
+  statusLabel,
+  telHref,
+} from "../../../lib/admin.ts";
+
+export const prerender = false;
+
+const me = Astro.locals.staff!;
+const owner = isOwner(me);
+const ref = String(Astro.params.ref ?? "").toUpperCase();
+const b = isBookingRef(ref) ? await getDiaryRow(ref) : null;
+
+// The same "not found" whether it doesn't exist or isn't theirs to see.
+if (!b || !canSee(me, b)) {
+  Astro.response.status = 404;
+}
+const visible = b && canSee(me, b) ? b : null;
+
+let events: EventRow[] = [];
+let quotes: Array<{ id: number; status: string; total: number; salesperson: string; updated_at: string }> = [];
+let team: Array<{ id: number; name: string; role: string }> = [];
+if (visible) {
+  [events, quotes, team] = await Promise.all([
+    eventsFor([visible.ref]).then((m) => m.get(visible.ref) ?? []),
+    db
+      .prepare(`SELECT id, status, total, salesperson, updated_at FROM quotes WHERE ref = ?1 ORDER BY id`)
+      .bind(visible.ref)
+      .all<{ id: number; status: string; total: number; salesperson: string; updated_at: string }>()
+      .then((r) => r.results),
+    owner ? activeStaff() : Promise.resolve([]),
+  ]);
+}
+
+const today = todayISO();
+const cancelled = visible?.status === "cancelled";
+const live = quotes.filter((q) => q.status !== "approved");
+const smsHref = (phone: string) => `sms:${phone.replace(/[^\d+]/g, "")}`;
+type EstimateInputRow = { floor?: { name: string }; rooms?: RoomInput[]; fit?: string };
+---
+
+<Admin title={visible ? visible.name : "Booking not found"} current="bookings" width={1080}>
+  <a class="crumb" href="/admin/">&larr; {owner ? "Bookings" : "My jobs"}</a>
+
+  {!visible ? (
+    <div class="box empty">
+      <h1 style="margin-bottom:8px">We can't find that booking.</h1>
+      <p>It may have a different reference, or it isn't one of yours. <a href="/admin/">Back to the list</a>.</p>
+    </div>
+  ) : (
+    <div data-ref={visible.ref}>
+      <p id="flash" class="notice ok" role="status" hidden></p>
+
+      <div class="bhead">
+        <div class="top">
+          <h1>{visible.name}</h1>
+          <span class="status" data-s={visible.status} data-chip>{statusLabel(visible.status)}</span>
+        </div>
+        <p class="ref">
+          {visible.ref} · {SOURCE_LABEL[visible.source ?? "website"] ?? "Booked"}
+          {visible.created_by ? ` by ${visible.created_by}` : ""} · {stamp(visible.created_at)}
+        </p>
+        <p class="whenbig">
+          {longDate(visible.date)} · {slotLabel(visible.slot)}
+          {visible.date === today && <span class="tag ok" style="margin-left:6px">Today</span>}
+        </p>
+        <div class="quickacts">
+          <a class="btn sm" href={telHref(visible.phone)}>Call {visible.phone}</a>
+          <a class="btn ghost sm" href={smsHref(visible.phone)}>Text</a>
+          {visible.email && <a class="btn ghost sm" href={`mailto:${visible.email}?subject=${encodeURIComponent(`Your measure, ${visible.ref}`)}`}>Email</a>}
+          <a class="btn ghost sm" href={mapHref(visible.address, visible.postcode)} target="_blank" rel="noopener">Directions ↗</a>
+        </div>
+      </div>
+
+      <div class="split">
+        <div class="stack">
+          <section class="box">
+            <h2>Customer</h2>
+            <dl class="kvs">
+              <dt>Phone</dt><dd><a href={telHref(visible.phone)}>{visible.phone}</a></dd>
+              <dt>Email</dt><dd>{visible.email ? <a href={`mailto:${visible.email}`}>{visible.email}</a> : <span class="hint">None given</span>}</dd>
+              <dt>Address</dt><dd>{visible.address}</dd>
+              <dt>Postcode</dt><dd>{visible.postcode}</dd>
+              {visible.referred_by && (
+                <>
+                  <dt>Referred by</dt>
+                  <dd class="mono">{visible.referred_by} <span class="hint">· 5% off their fitting</span></dd>
+                </>
+              )}
+              {visible.code && (
+                <>
+                  <dt>Their code</dt>
+                  <dd class="mono">{visible.code} <span class="hint">· used {visible.redemptions ?? 0} times</span></dd>
+                </>
+              )}
+              {visible.reminded_at && (
+                <>
+                  <dt>Reminder</dt><dd>Sent {stamp(visible.reminded_at)}</dd>
+                </>
+              )}
+            </dl>
+            {visible.notes && (
+              <div style="margin-top:12px">
+                <p class="hint" style="margin-bottom:4px">Their note when they booked</p>
+                <p class="custnote">{visible.notes}</p>
+              </div>
+            )}
+            {visible.staff_notes && !owner && (
+              <div style="margin-top:12px">
+                <p class="hint" style="margin-bottom:4px">Shop notes</p>
+                <p class="pinned">{visible.staff_notes}</p>
+              </div>
+            )}
+            {visible.estimate_code && (
+              <div style="margin-top:12px">
+                <EstimateSummary
+                  code={visible.estimate_code}
+                  input={visible.est_input as EstimateInputRow | null}
+                  result={visible.est_result as Estimate | null}
+                />
+              </div>
+            )}
+          </section>
+
+          <section class={`box${live.some((q) => q.status === "submitted") && owner ? " attention" : ""}`} id="quote">
+            <div class="boxhead">
+              <h2>Quotation</h2>
+              {!cancelled && (live.length === 0 ? (
+                <button class="btn yellow sm" type="button" data-newquote>Start the quotation</button>
+              ) : null)}
+            </div>
+            {quotes.length === 0 ? (
+              <p class="hint">
+                Nothing yet. At the measure, tap <b>Start the quotation</b> and fill it in as you go, like the paper sheet.
+                {owner ? "" : " The owner checks it before it goes to the customer."}
+              </p>
+            ) : (
+              <div class="blist">
+                {quotes.map((q) => (
+                  <a class="brow" href={`/admin/quotes/${q.id}/`} style="grid-template-columns:auto minmax(0,1fr) auto">
+                    <span class="when"><b>No. {quoteNumber(q.id)}</b></span>
+                    <span class="main">
+                      <span class="name">{money(Number(q.total))}</span>
+                      <span class="line">{q.salesperson || "No salesperson"} · {stamp(q.updated_at)}</span>
+                    </span>
+                    <span class="side"><span class="flag q">{quoteStatusLabel(q.status)}</span></span>
+                  </a>
+                ))}
+              </div>
+            )}
+            {quotes.length > 0 && live.length === 0 && !cancelled && (
+              <button class="linkbtn" type="button" data-newquote style="margin-top:10px">Write another quotation</button>
+            )}
+            <p class="msg" data-quote-msg role="status" aria-live="polite"></p>
+          </section>
+
+          <section class="box">
+            <h2>History</h2>
+            <ol class="timeline">
+              {/* A booking typed in by staff logs its own first line, with who typed it. */}
+              {(visible.source ?? "website") === "website" && (
+                <li>
+                  <time>{stamp(visible.created_at)}</time>
+                  <div>Booked on the website</div>
+                </li>
+              )}
+              {events.map((e) => (
+                <li class={e.kind === "note" ? "note" : undefined}>
+                  <time>{stamp(e.at)}</time>
+                  <div>
+                    <div class="what">{e.what}</div>
+                    <div class="actor">{e.actor}</div>
+                  </div>
+                </li>
+              ))}
+            </ol>
+            <form data-action="note" style="margin-top:12px">
+              <div class="field">
+                <label for="note">Add a note to the history</label>
+                <textarea id="note" name="text" rows="2" maxlength="2000" placeholder="Rang, no answer. Will try after 5." required></textarea>
+              </div>
+              <button class="btn ghost sm" type="submit">Add note</button>
+              <p class="msg" data-msg role="status" aria-live="polite"></p>
+            </form>
+          </section>
+        </div>
+
+        <aside class="stack">
+          <section class="box first">
+            <h2>Progress</h2>
+            <div class="field">
+              <label for="status">Status</label>
+              <select id="status" data-status disabled={cancelled}>
+                {cancelled && <option selected>Cancelled</option>}
+                {OPEN_STATUSES.map((s) => (
+                  <option value={s} selected={s === visible.status}>{STATUS_INFO[s]!.label}: {STATUS_INFO[s]!.hint.toLowerCase()}</option>
+                ))}
+              </select>
+            </div>
+            {owner && (
+              <div class="field">
+                <label for="assign">Who's going</label>
+                <select id="assign" data-assign>
+                  <option value="" selected={!visible.assigned_to}>Nobody yet</option>
+                  {team.map((t) => <option value={t.id} selected={Number(visible.assigned_to) === t.id}>{t.name}</option>)}
+                </select>
+              </div>
+            )}
+            {!owner && visible.assigned_name && <p class="hint">Given to {visible.assigned_name}.</p>}
+            <p class="msg" data-quick-msg role="status" aria-live="polite"></p>
+          </section>
+
+          {owner && (
+            <>
+              <section class="box">
+                <form data-action="notes">
+                  <div class="field">
+                    <label for="pinned">Shop notes <span class="hint">· the customer never sees these</span></label>
+                    <textarea id="pinned" name="notes" rows="3" maxlength="2000" placeholder="Side gate. Dog. Park on the drive.">{visible.staff_notes ?? ""}</textarea>
+                  </div>
+                  <button class="btn ghost sm" type="submit">Save notes</button>
+                  <p class="msg" data-msg role="status" aria-live="polite"></p>
+                </form>
+              </section>
+
+              {!cancelled && (
+                <section class="box">
+                  <h2>Move to another time</h2>
+                  <form data-action="reschedule" style="margin-top:10px">
+                    <div class="field">
+                      <label for="mdate">Date</label>
+                      <input id="mdate" name="date" type="date" min={today} value={visible.date >= today ? visible.date : today} required />
+                    </div>
+                    <div class="windows" data-windows data-name="slot" role="radiogroup" aria-label="Window">
+                      {SLOTS.map((s) => (
+                        <label>
+                          <input type="radio" name="slot" value={s.key} checked={s.key === visible.slot} required />
+                          <b>{s.title}</b><span class="hint">{s.when}</span>
+                        </label>
+                      ))}
+                    </div>
+                    <label class="checkrow"><input type="checkbox" name="notify" checked={Boolean(visible.email)} disabled={!visible.email} /> Email the customer the new time</label>
+                    <label class="checkrow" style="margin-top:6px"><input type="checkbox" name="overbook" /> Put it in anyway, even if the window is full or closed</label>
+                    <div class="formacts" style="margin-top:10px"><button class="btn ghost sm" type="submit">Move booking</button></div>
+                    <p class="msg" data-msg role="status" aria-live="polite"></p>
+                  </form>
+                </section>
+              )}
+
+              <section class="box">
+                <details class="fold" style="border:0; margin:0; padding:0">
+                  <summary>Change their details</summary>
+                  <div class="foldbody">
+                    <form data-action="edit">
+                      <div class="field"><label for="ename">Name</label><input id="ename" name="name" value={visible.name} maxlength="120" required /></div>
+                      <div class="field"><label for="ephone">Phone</label><input id="ephone" name="phone" value={visible.phone} inputmode="tel" maxlength="40" required /></div>
+                      <div class="field"><label for="eemail">Email</label><input id="eemail" name="email" type="email" value={visible.email} maxlength="160" /></div>
+                      <div class="field"><label for="eaddr">Address</label><input id="eaddr" name="address" value={visible.address} maxlength="300" required /></div>
+                      <div class="field"><label for="epost">Postcode</label><input id="epost" name="postcode" value={visible.postcode} maxlength="12" required /></div>
+                      <div class="field"><label for="enotes">Their note</label><textarea id="enotes" name="notes" rows="2" maxlength="1000">{visible.notes ?? ""}</textarea></div>
+                      <button class="btn ghost sm" type="submit">Save details</button>
+                      <p class="msg" data-msg role="status" aria-live="polite"></p>
+                    </form>
+                  </div>
+                </details>
+              </section>
+
+              {!cancelled && visible.email && (
+                <section class="box">
+                  <h2>Emails</h2>
+                  <div class="formacts" style="margin-top:10px">
+                    <form data-action="resend"><button class="btn ghost sm" type="submit">Resend their confirmation</button></form>
+                    {visible.status === "fitted" && (
+                      <form data-action="thanks"><button class="btn ghost sm" type="submit">Send the thank-you email</button></form>
+                    )}
+                  </div>
+                  <p class="msg" data-msg role="status" aria-live="polite"></p>
+                </section>
+              )}
+
+              {visible.referred_by && (
+                <section class="box">
+                  <form data-action="reward">
+                    <h2 style="margin-bottom:8px">Referral</h2>
+                    <label class="checkrow">
+                      <input type="checkbox" name="earned" checked={Number(visible.reward_earned) === 1} />
+                      This job is paid, so {visible.referred_by}'s owner has earned their 20%
+                    </label>
+                    <div class="formacts" style="margin-top:8px"><button class="btn ghost sm" type="submit">Save</button></div>
+                    <p class="msg" data-msg role="status" aria-live="polite"></p>
+                  </form>
+                </section>
+              )}
+
+              <section class={`box${cancelled ? "" : " warn"}`}>
+                {!cancelled ? (
+                  <form data-action="cancel">
+                    <h2 style="margin-bottom:8px">Cancel this booking</h2>
+                    <div class="field">
+                      <label for="reason">Reason <span class="hint">· for the history, optional</span></label>
+                      <input id="reason" name="reason" maxlength="300" />
+                    </div>
+                    <label class="checkrow"><input type="checkbox" name="notify" checked={Boolean(visible.email)} disabled={!visible.email} /> Email the customer</label>
+                    <div class="formacts" style="margin-top:10px"><button class="btn danger sm" type="submit">Cancel booking</button></div>
+                    <p class="msg" data-msg role="status" aria-live="polite"></p>
+                  </form>
+                ) : (
+                  <form data-action="reinstate">
+                    <h2 style="margin-bottom:8px">Cancelled</h2>
+                    <p class="hint" style="margin-bottom:8px">It stays in the diary but no longer takes a place.</p>
+                    <label class="checkrow"><input type="checkbox" name="overbook" /> Put it back even if its window has filled</label>
+                    <div class="formacts" style="margin-top:10px"><button class="btn ghost sm" type="submit">Reinstate it</button></div>
+                    <p class="msg" data-msg role="status" aria-live="polite"></p>
+                  </form>
+                )}
+              </section>
+            </>
+          )}
+        </aside>
+      </div>
+    </div>
+  )}
+
+  <script>
+    import { reloadWith, say, send, showFlash, windowPicker } from "../../../scripts/admin.ts";
+
+    showFlash();
+    const root = document.querySelector<HTMLElement>("[data-ref]");
+    if (root) {
+      const ref = root.dataset.ref!;
+      const url = `/api/admin/bookings/${ref}`;
+      const quickMsg = root.querySelector("[data-quick-msg]");
+
+      // Status and who's going save the moment they change.
+      const status = root.querySelector<HTMLSelectElement>("[data-status]");
+      if (status) {
+        let was = status.value;
+        status.addEventListener("change", async () => {
+          const notify =
+            status.value === "fitted" && root.querySelector("[data-action=resend]") !== null &&
+            confirm("Marked as fitted. Send the customer the thank-you email now?");
+          say(quickMsg, "Saving…");
+          try {
+            const out = await send(url, { action: "status", status: status.value, notify });
+            was = status.value;
+            const chip = root.querySelector<HTMLElement>("[data-chip]");
+            if (chip) {
+              chip.dataset.s = status.value;
+              chip.textContent = status.selectedOptions[0]!.text.split(":")[0]!;
+            }
+            say(quickMsg, out.message ?? "Saved.", "ok");
+          } catch (e) {
+            status.value = was;
+            say(quickMsg, (e as Error).message, "err");
+          }
+        });
+      }
+      const assign = root.querySelector<HTMLSelectElement>("[data-assign]");
+      if (assign) {
+        let was = assign.value;
+        assign.addEventListener("change", async () => {
+          say(quickMsg, "Saving…");
+          try {
+            const out = await send(url, { action: "assign", staffId: assign.value || null });
+            was = assign.value;
+            say(quickMsg, out.message ?? "Saved.", "ok");
+          } catch (e) {
+            assign.value = was;
+            say(quickMsg, (e as Error).message, "err");
+          }
+        });
+      }
+
+      // The windows on the chosen day, with how full each is.
+      const box = root.querySelector<HTMLElement>("[data-windows]");
+      const mdate = root.querySelector<HTMLInputElement>("#mdate");
+      if (box && mdate) windowPicker(box, mdate, ref);
+
+      // Every other form: one action each.
+      root.querySelectorAll<HTMLFormElement>("form[data-action]").forEach((form) => {
+        form.addEventListener("submit", async (ev) => {
+          ev.preventDefault();
+          const kind = form.dataset.action!;
+          const data = new FormData(form);
+          const on = (k: string) => data.get(k) === "on";
+          const msg = form.querySelector("[data-msg]") ?? form.parentElement?.querySelector("[data-msg]") ?? null;
+          let body: Record<string, unknown>;
+          switch (kind) {
+            case "note": body = { action: "note", text: data.get("text") }; break;
+            case "notes": body = { action: "notes", notes: data.get("notes") }; break;
+            case "reschedule": body = { action: "reschedule", date: data.get("date"), slot: data.get("slot"), notify: on("notify"), overbook: on("overbook") }; break;
+            case "edit": body = { action: "edit", ...Object.fromEntries(data) }; break;
+            case "reward": body = { action: "reward", earned: on("earned") }; break;
+            case "cancel":
+              if (!confirm(`Cancel ${ref}?`)) return;
+              body = { action: "cancel", reason: data.get("reason"), notify: on("notify") };
+              break;
+            case "reinstate": body = { action: "reinstate", overbook: on("overbook") }; break;
+            case "thanks": body = { action: "thanks" }; break;
+            default: body = { action: "resend" };
+          }
+          const button = form.querySelector<HTMLButtonElement>("button[type=submit]");
+          if (button) button.disabled = true;
+          say(msg, "Saving…");
+          try {
+            const out = await send(url, body);
+            if (["note", "reschedule", "edit", "cancel", "reinstate"].includes(kind)) {
+              reloadWith(out.message ?? "Saved.");
+              return;
+            }
+            say(msg, out.message ?? "Saved.", "ok");
+          } catch (e) {
+            say(msg, (e as Error).message, "err");
+          } finally {
+            if (button) button.disabled = false;
+          }
+        });
+      });
+
+      // Starting the quotation makes one and opens it.
+      root.querySelectorAll<HTMLButtonElement>("[data-newquote]").forEach((btn) =>
+        btn.addEventListener("click", async () => {
+          const msg = root.querySelector("[data-quote-msg]");
+          btn.disabled = true;
+          say(msg, "Starting…");
+          try {
+            const out = await send("/api/admin/quotes", { ref });
+            location.href = `/admin/quotes/${out.id}/`;
+          } catch (e) {
+            say(msg, (e as Error).message, "err");
+            btn.disabled = false;
+          }
+        }),
+      );
+    }
+  </script>
+</Admin>

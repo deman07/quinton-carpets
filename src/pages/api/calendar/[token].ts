@@ -7,7 +7,8 @@
  * or they make a new link. The URL is the password: treat it like one.
  *
  * Bookings from a fortnight ago to the end of the diary, cancelled
- * ones included so the calendar removes them.
+ * ones included so the calendar removes them. Somebody who only sees
+ * the jobs given to them only gets those in their calendar too.
  */
 
 import type { APIRoute } from "astro";
@@ -15,6 +16,7 @@ import { db } from "../../../lib/server/db.ts";
 import { calendar, type CalendarEvent } from "../../../lib/ics.ts";
 import { addDaysISO, slotLabel, todayISO, type SlotKey } from "../../../lib/dates.ts";
 import { getSettings } from "../../../lib/server/catalogue.ts";
+import { seesAll } from "../../../lib/server/auth.ts";
 
 export const prerender = false;
 
@@ -25,18 +27,19 @@ export const GET: APIRoute = async ({ params }) => {
   if (!/^[A-Za-z0-9_-]{20,64}$/.test(token)) return notFound();
 
   const staff = await db
-    .prepare(`SELECT id FROM staff WHERE calendar_token = ?1 AND active`)
+    .prepare(`SELECT id, role, coalesce(access, 'all') AS access FROM staff WHERE calendar_token = ?1 AND active`)
     .bind(token)
-    .first<{ id: number }>();
+    .first<{ id: number; role: "owner" | "staff"; access: "all" | "assigned" }>();
   if (!staff) return notFound();
+  const mineOnly = !seesAll(staff);
 
   const from = addDaysISO(todayISO(), -14);
   const { results } = await db
     .prepare(
       `SELECT ref, name, phone, address, postcode, date, slot, status, notes, staff_notes, updated_at, created_at
-         FROM bookings WHERE date >= ?1 ORDER BY date, slot LIMIT 2000`,
+         FROM bookings WHERE date >= ?1 ${mineOnly ? "AND assigned_to = ?2" : ""} ORDER BY date, slot LIMIT 2000`,
     )
-    .bind(from)
+    .bind(...(mineOnly ? [from, staff.id] : [from]))
     .all<{
       ref: string; name: string; phone: string; address: string; postcode: string; date: string;
       slot: SlotKey; status: string; notes: string | null; staff_notes: string | null;
@@ -55,7 +58,7 @@ export const GET: APIRoute = async ({ params }) => {
       `Phone: ${b.phone}`,
       b.notes ? `Their note: ${b.notes}` : "",
       b.staff_notes ? `Shop notes: ${b.staff_notes}` : "",
-      `${site}/admin/?q=${b.ref}`,
+      `${site}/admin/bookings/${b.ref}/`,
     ]
       .filter(Boolean)
       .join("\n"),

@@ -1,0 +1,141 @@
+---
+/**
+ * /admin/bookings/new/ , a booking typed in by staff: somebody who
+ * rang, or came into the shop. The owner, and staff the owner lets add
+ * bookings. The email is optional, because not everybody gives one.
+ */
+import Admin from "../../../layouts/Admin.astro";
+import { activeStaff } from "../../../lib/server/diary.ts";
+import { canBook, isOwner, seesAll } from "../../../lib/server/auth.ts";
+import { getDiaryRules } from "../../../lib/server/catalogue.ts";
+import { addDaysISO, isDayClosed, todayISO, SLOTS } from "../../../lib/dates.ts";
+
+export const prerender = false;
+
+const me = Astro.locals.staff!;
+const allowed = canBook(me);
+if (!allowed) Astro.response.status = 403;
+const owner = isOwner(me);
+const team = owner || seesAll(me) ? await activeStaff() : [];
+const rules = await getDiaryRules();
+
+// Start on the first day the shop measures, from today.
+const today = todayISO();
+let first = today;
+for (let i = 0; i < 14 && isDayClosed(first, rules); i++) first = addDaysISO(first, 1);
+const date = /^\d{4}-\d{2}-\d{2}$/.test(Astro.url.searchParams.get("date") ?? "") ? Astro.url.searchParams.get("date")! : first;
+---
+
+<Admin title="Add a booking" current={owner ? "bookings" : "new"} width={720}>
+  <a class="crumb" href="/admin/">&larr; {owner ? "Bookings" : "My jobs"}</a>
+  <div class="pagehead">
+    <div>
+      <h1>Add a booking</h1>
+      <p class="sub">For someone who rang or came into the shop. It goes in the diary like a website booking.</p>
+    </div>
+  </div>
+
+  {!allowed ? (
+    <p class="notice warn">Ask the owner to let you add bookings.</p>
+  ) : (
+    <form id="newbooking" class="stack" novalidate>
+      <section class="box">
+        <h2>Who and where</h2>
+        <div class="formgrid" style="margin-top:12px">
+          <div class="field"><label for="name">Name</label><input id="name" name="name" autocomplete="off" maxlength="120" required /></div>
+          <div class="field"><label for="phone">Phone</label><input id="phone" name="phone" inputmode="tel" maxlength="40" required /></div>
+          <div class="field wide"><label for="address">Address to measure</label><input id="address" name="address" maxlength="300" required /></div>
+          <div class="field"><label for="postcode">Postcode</label><input id="postcode" name="postcode" maxlength="12" style="text-transform:uppercase" required /></div>
+          <div class="field"><label for="email">Email <span class="hint">· optional</span></label><input id="email" name="email" type="email" maxlength="160" autocapitalize="none" spellcheck="false" /></div>
+          <div class="field wide"><label for="notes">Notes from them <span class="hint">· rooms, stairs, parking, anything</span></label><textarea id="notes" name="notes" rows="2" maxlength="1000"></textarea></div>
+        </div>
+      </section>
+
+      <section class="box">
+        <h2>When</h2>
+        <div class="field" style="margin-top:12px">
+          <label for="date">Date</label>
+          <input id="date" name="date" type="date" min={today} value={date} required />
+        </div>
+        <div class="windows" data-windows data-name="slot" role="radiogroup" aria-label="Window">
+          {SLOTS.map((s) => (
+            <label>
+              <input type="radio" name="slot" value={s.key} required />
+              <b>{s.title}</b><span class="hint">{s.when}</span>
+            </label>
+          ))}
+        </div>
+        {owner && (
+          <label class="checkrow"><input type="checkbox" name="overbook" /> Put it in anyway, even if the window is full or closed</label>
+        )}
+      </section>
+
+      <section class="box">
+        <h2>The rest</h2>
+        <div class="formgrid" style="margin-top:12px">
+          <div class="field">
+            <label for="source">How did they book?</label>
+            <select id="source" name="source">
+              <option value="phone">They rang</option>
+              <option value="shop">In the shop</option>
+              <option value="staff">Other</option>
+            </select>
+          </div>
+          {team.length > 0 ? (
+            <div class="field">
+              <label for="assignTo">Who's going</label>
+              <select id="assignTo" name="assignTo">
+                <option value="">Nobody yet</option>
+                {team.map((t) => <option value={t.id} selected={!owner && t.id === me.id}>{t.name}</option>)}
+              </select>
+            </div>
+          ) : (
+            <p class="hint" style="align-self:center">It will be given to you, so it shows in your jobs.</p>
+          )}
+        </div>
+        <label class="checkrow"><input type="checkbox" name="notify" checked /> Email them a confirmation (if there's an email)</label>
+      </section>
+
+      <div class="savebar">
+        <p class="msg" id="formmsg" role="status" aria-live="polite"></p>
+        <button class="btn yellow" type="submit">Book it in</button>
+      </div>
+    </form>
+  )}
+
+  <script>
+    import { reloadWith, say, send, windowPicker } from "../../../scripts/admin.ts";
+
+    const form = document.querySelector<HTMLFormElement>("#newbooking");
+    if (form) {
+      windowPicker(form.querySelector<HTMLElement>("[data-windows]")!, form.querySelector<HTMLInputElement>("#date")!);
+      const msg = form.querySelector("#formmsg");
+      form.addEventListener("submit", async (ev) => {
+        ev.preventDefault();
+        form.querySelectorAll(".field.bad").forEach((f) => f.classList.remove("bad"));
+        const data = new FormData(form);
+        const body = {
+          ...Object.fromEntries(data),
+          notify: data.get("notify") === "on",
+          overbook: data.get("overbook") === "on",
+        };
+        const button = form.querySelector<HTMLButtonElement>("button[type=submit]")!;
+        button.disabled = true;
+        say(msg, "Booking…");
+        try {
+          const out = await send("/api/admin/bookings", body);
+          reloadWith(`${out.ref}: ${out.message}`, `/admin/bookings/${out.ref}/`);
+        } catch (e) {
+          const err = e as Error & { field?: string };
+          say(msg, err.message, "err");
+          if (err.field) {
+            const el = form.querySelector<HTMLElement>(`[name="${err.field}"]`);
+            el?.closest(".field")?.classList.add("bad");
+            el?.focus();
+          }
+          button.disabled = false;
+        }
+      });
+    }
+  </script>
+</Admin>

@@ -42,11 +42,10 @@ export const ADDRESS_LINES = [
 ] as const;
 
 
-/** Mon–Sat 10am–6pm, Sunday 10am–4pm. */
-export const HOURS = [
-  { days: ["Mo", "Tu", "We", "Th", "Fr", "Sa"], label: "Mon – Sat", open: "10:00", close: "18:00" },
-  { days: ["Su"], label: "Sunday", open: "10:00", close: "16:00" },
-] as const;
+// Opening hours are not here: the owner sets them on the diary's
+// Opening hours page (settings.week_hours, read by getSettings()), and
+// lib/hours.ts writes them out for the footer, the visit page and the
+// emails. DEFAULT_WEEK in lib/dates.ts is Mon–Sat 10–6, Sunday 10–4.
 
 /** The places we actually serve, for honest local titles. No doorway pages. */
 export const AREAS = [
@@ -84,7 +83,8 @@ export const TICKER = [
   "Free measuring",
   "Our own fitters",
   "Carpet · Underlay · Laminate · Vinyl",
-  "Mon–Sat 10–6 · Sun 10–4",
+  // Replaced with the shop's current hours by Ticker.astro.
+  "{hours}",
   "Pop in, no appointment",
   "Refer a friend, get 20% off",
 ] as const;

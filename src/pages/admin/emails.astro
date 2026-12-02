@@ -1,6 +1,5 @@
 ---
-import Base from "../../layouts/Base.astro";
-import AdminNav from "../../components/AdminNav.astro";
+import Admin from "../../layouts/Admin.astro";
 import { TEMPLATES, SAMPLE_BOOKING, type TemplateName } from "../../lib/email-templates.ts";
 import { sendTest, siteContext } from "../../lib/server/email.ts";
 import { getEnv } from "../../lib/server/env.ts";
@@ -59,15 +58,18 @@ const WHEN: Record<TemplateName, string> = {
   rescheduled: "When you move a booking in the diary with “Email the customer” ticked.",
   cancelled: "When you cancel a booking in the diary with “Email the customer” ticked.",
   thanks: "When you mark a job fitted and choose to send it, or press the button afterwards.",
+  quote: "When you approve a quotation. Nothing goes to the customer before that.",
+  quoteWaiting: "To the shop's inbox, when a member of staff sends a quotation for approval.",
 };
 ---
 
-<Base title="Emails , Quinton Carpets diary" description="Email previews." noindex>
-  <div class="section plain admin">
-    <div class="wrap" style="max-width:1180px">
-      <AdminNav current="emails" />
-      <h1 class="adminh1">The emails customers get</h1>
-      <p class="hint" style="margin:-8px 0 18px">Drawn with made-up booking details. Pick one to see it.</p>
+<Admin title="Emails" current="emails" width={1180}>
+      <div class="pagehead">
+        <div>
+          <h1>The emails customers get</h1>
+          <p class="sub">Drawn with made-up booking details. Pick one to see it.</p>
+        </div>
+      </div>
 
       {!canSend && (
         <p class="notice warn" style="margin-bottom:18px">
@@ -122,8 +124,6 @@ const WHEN: Record<TemplateName, string> = {
           </div>
         </section>
       </div>
-    </div>
-  </div>
 
   <script>
     // Grow the preview to the email's own height, so it reads like an
@@ -141,4 +141,4 @@ const WHEN: Record<TemplateName, string> = {
       });
     });
   </script>
-</Base>
+</Admin>

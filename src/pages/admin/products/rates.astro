@@ -1,0 +1,88 @@
+---
+/**
+ * /admin/products/rates/ , what the shop charges to fit, and the
+ * allowances the instant estimate works with (the rates table). The
+ * quotation sheet offers the same figures. Owner only.
+ */
+import Admin from "../../../layouts/Admin.astro";
+import ProductTabs from "../../../components/admin/ProductTabs.astro";
+import { db } from "../../../lib/server/db.ts";
+import { forget, getRates } from "../../../lib/server/catalogue.ts";
+import { money } from "../../../lib/pricing.ts";
+
+export const prerender = false;
+
+const FIELDS = [
+  { col: "fit_carpet", key: "fitCarpet", label: "Fitting carpet and sheet vinyl", unit: "£ per m²", min: 0, group: "Fitting" },
+  { col: "fit_hard", key: "fitHard", label: "Fitting laminate and LVT", unit: "£ per m²", min: 0, group: "Fitting" },
+  { col: "fit_stair", key: "fitStair", label: "Fitting stairs", unit: "£ per step", min: 0, group: "Fitting" },
+  { col: "uplift", key: "uplift", label: "Taking up and taking away the old floor", unit: "£ per m²", min: 0, group: "Extras" },
+  { col: "gripper", key: "gripper", label: "New gripper", unit: "£ per metre", min: 0, group: "Extras" },
+  { col: "doorbar", key: "doorbar", label: "Door bar", unit: "£ each", min: 0, group: "Extras" },
+  { col: "furniture", key: "furniture", label: "Moving furniture", unit: "£ per job", min: 0, group: "Extras" },
+  { col: "trim", key: "trim", label: "Added to each cut for trimming", unit: "metres", min: 0, group: "Allowances" },
+  { col: "wastage_hard", key: "wastageHard", label: "Laminate and LVT wastage", unit: "× floor area (1.10 = 10%)", min: 1, group: "Allowances" },
+  { col: "underlay_allowance", key: "underlayAllowance", label: "Underlay allowance", unit: "× floor area (1.05 = 5%)", min: 1, group: "Allowances" },
+  { col: "stair_area", key: "stairArea", label: "Carpet per stair", unit: "m² per step", min: 0.01, group: "Allowances" },
+] as const;
+
+let error = "";
+if (Astro.request.method === "POST") {
+  const form = await Astro.request.formData();
+  const vals: number[] = [];
+  for (const f of FIELDS) {
+    const v = Number(String(form.get(f.col) ?? "").trim());
+    if (!Number.isFinite(v) || v < f.min || v > 100000) {
+      error = `${f.label}: that figure isn't right${f.min ? ` (it can't be under ${f.min})` : ""}.`;
+      break;
+    }
+    vals.push(v);
+  }
+  if (!error) {
+    await db
+      .prepare(`UPDATE rates SET ${FIELDS.map((f, i) => `${f.col} = ?${i + 1}`).join(", ")} WHERE id = 1`)
+      .bind(...vals)
+      .run();
+    forget("rates");
+    return Astro.redirect(`/admin/products/rates/?done=${encodeURIComponent("Fitting prices saved. The instant estimate uses them now.")}`, 303);
+  }
+  Astro.response.status = 400;
+}
+
+const rates = await getRates();
+const doneMsg = Astro.url.searchParams.get("done")?.slice(0, 200) ?? "";
+const groups = ["Fitting", "Extras", "Allowances"] as const;
+---
+
+<Admin title="Fitting prices" current="products" width={860}>
+  <div class="pagehead">
+    <div>
+      <h1>Products</h1>
+      <p class="sub">What the instant estimate charges for fitting and extras. The quotation sheet suggests the same figures.</p>
+    </div>
+  </div>
+  <ProductTabs current="rates" />
+  {doneMsg && <p class="notice ok" role="status">{doneMsg}</p>}
+  {error && <p class="notice warn" role="alert">{error}</p>}
+
+  <form method="post" class="stack">
+    {groups.map((g) => (
+      <section class="box">
+        <h2>{g}</h2>
+        {g === "Allowances" && <p class="hint" style="margin-top:6px">How the estimate works out how much material a room needs. Change these with care.</p>}
+        <div class="formgrid" style="margin-top:12px">
+          {FIELDS.filter((f) => f.group === g).map((f) => (
+            <div class="field">
+              <label for={f.col}>{f.label} <span class="hint">· {f.unit}</span></label>
+              <input id={f.col} name={f.col} type="number" step="0.01" min={f.min} inputmode="decimal" value={rates[f.key]} required />
+            </div>
+          ))}
+        </div>
+      </section>
+    ))}
+    <div class="savebar">
+      <span class="hint">e.g. a 20m² lounge fitted at today's rate is {money(20 * rates.fitCarpet)}.</span>
+      <button class="btn yellow sm" type="submit">Save fitting prices</button>
+    </div>
+  </form>
+</Admin>

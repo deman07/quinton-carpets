@@ -4,6 +4,7 @@ import { floorRanges, underlayRanges } from "../lib/ranges.ts";
 import { getRanges, getRates } from "../lib/server/catalogue.ts";
 import { swatchStyle } from "../lib/textures.ts";
 import { getImage } from "astro:assets";
+import { squarePhoto } from "../lib/photo.ts";
 import { money } from "../lib/pricing.ts";
 import { BUSINESS } from "../data/business.ts";
 
@@ -20,9 +21,7 @@ const [ranges, rates] = await Promise.all([getRanges(), getRates()]);
 // handed a finished style string either way and never decides.
 const floors = await Promise.all(
   floorRanges(ranges).map(async (r) => {
-    const photo = r.photo
-      ? await getImage({ src: r.photo, width: 320, height: 320, format: "webp", quality: 78 })
-      : null;
+    const photo = r.photo ? { src: await squarePhoto(r.photo, 320) } : null;
     return {
       id: r.id,
       name: r.name,

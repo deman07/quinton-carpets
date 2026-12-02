@@ -78,12 +78,26 @@ function withHeaders(response: Response, path: string): Response {
 const STAFF_PAGE = /^\/admin(\/|$)/;
 const STAFF_API = /^\/api\/admin\//;
 
+/**
+ * The owner's pages: products and prices, opening hours, the email
+ * previews and the spreadsheet download. Staff who reach one are
+ * refused here, before the page runs; each page and endpoint checks
+ * again for itself.
+ */
+const OWNER_ONLY = [
+  /^\/admin\/(products|hours|emails)(\/|$)/,
+  /^\/admin\/export\.csv$/,
+  /^\/api\/admin\/(upload|products|hours)(\/|$)/,
+];
+
 const escapeHtml = (s: string) =>
   s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
 
 /** The page somebody sees when they reach the diary but may not use it. */
-function refusedPage(email: string | null): Response {
-  const why = email
+function refusedPage(email: string | null, ownerOnly = false): Response {
+  const why = ownerOnly
+    ? `Only the owner can open this page. <a href="/admin/">Back to your bookings</a>.`
+    : email
     ? `You're signed in as <strong>${escapeHtml(email)}</strong>, which isn't on the diary's staff list. Ask the owner to add you.`
     : "The diary can only be opened through the Cloudflare sign-in. Open https://www.quintoncarpets.com/admin/ to sign in.";
   const html = `<!doctype html><html lang="en-GB"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>Not allowed , Quinton Carpets diary</title></head><body style="font:16px/1.5 system-ui,sans-serif;max-width:34rem;margin:12vh auto;padding:0 20px;color:#1d1d1b"><h1 style="font-size:1.4rem">You can't open the diary</h1><p>${why}</p><p><a href="${SIGN_OUT_URL}">Sign out</a> to use a different email.</p></body></html>`;
@@ -166,6 +180,15 @@ async function handle(
         });
       }
       return refusedPage(email);
+    }
+    if (staff.role !== "owner" && OWNER_ONLY.some((re) => re.test(path))) {
+      if (isApi) {
+        return new Response(JSON.stringify({ error: "Only the owner can do that." }), {
+          status: 403,
+          headers: { "content-type": "application/json; charset=utf-8", ...noStore },
+        });
+      }
+      return refusedPage(email, true);
     }
     context.locals.staff = staff;
   }

@@ -18,6 +18,10 @@
 
 import { BUSINESS } from "../data/business.ts";
 import { longDate, slotLabel } from "./dates.ts";
+import { areaAmount, extraAmount, gbp as money, quoteTotals, sizeLine, type QuoteBody } from "./quote.ts";
+
+/** Until the settings say otherwise. */
+const DEFAULT_HOURS = "Mon – Sat 10am – 6pm · Sunday 10am – 4pm";
 
 // The site's colours, written out because email cannot use variables.
 const C = {
@@ -61,6 +65,7 @@ export type Block =
   | { kind: "steps"; title: string; items: Array<[string, string]> }
   | { kind: "callout"; title: string; body: string; code?: string; tone?: Tone }
   | { kind: "list"; title: string; items: string[] }
+  | { kind: "table"; title: string; rows: Array<{ what: string; detail?: string; amount: string }>; foot?: Array<[string, string, boolean?]> }
   | { kind: "divider" };
 
 const TONES: Record<Tone, { bg: string; fg: string; border: string }> = {
@@ -151,6 +156,27 @@ function blockHtml(b: Block): string {
           )
           .join("")}
         </table></td></tr>`;
+    case "table":
+      return `<tr><td style="padding:4px 0 8px;font-family:${DISPLAY};font-weight:800;font-size:17px;color:${C.ink}">${esc(b.title)}</td></tr>
+        <tr><td style="padding:0 0 18px">
+        <table role="presentation" width="100%" cellpadding="0" cellspacing="0">
+        ${b.rows
+          .map(
+            (r, i) => `<tr>
+            <td valign="top" style="padding:9px 12px 9px 0;${i ? `border-top:1px solid ${C.line};` : ""}font-family:${SANS};font-size:15px;line-height:1.45;color:${C.ink}"><strong>${esc(r.what)}</strong>${r.detail ? `<br><span style="font-size:13px;color:${C.muted}">${esc(r.detail)}</span>` : ""}</td>
+            <td valign="top" align="right" style="padding:9px 0;${i ? `border-top:1px solid ${C.line};` : ""}font-family:${MONO};font-size:14px;color:${C.ink};white-space:nowrap">${esc(r.amount)}</td>
+          </tr>`,
+          )
+          .join("")}
+        ${(b.foot ?? [])
+          .map(
+            ([k, v, strong], i) => `<tr>
+            <td style="padding:${i ? 6 : 12}px 12px 0 0;${i ? "" : `border-top:2px solid ${C.ink};`}font-family:${SANS};font-size:${strong ? 17 : 14}px;font-weight:${strong ? 800 : 400};color:${strong ? C.ink : C.ink2}">${esc(k)}</td>
+            <td align="right" style="padding:${i ? 6 : 12}px 0 0;${i ? "" : `border-top:2px solid ${C.ink};`}font-family:${MONO};font-size:${strong ? 18 : 14}px;font-weight:${strong ? 700 : 400};color:${C.ink};white-space:nowrap">${esc(v)}</td>
+          </tr>`,
+          )
+          .join("")}
+        </table></td></tr>`;
     case "divider":
       return `<tr><td style="padding:6px 0 20px"><div style="height:1px;background:${C.line};font-size:0;line-height:0">&nbsp;</div></td></tr>`;
   }
@@ -176,6 +202,12 @@ function blockText(b: Block): string {
       return `${b.title}${b.code ? `\n${b.code}` : ""}\n${b.body}`;
     case "list":
       return `${b.title}\n${b.items.map((i) => `- ${i}`).join("\n")}`;
+    case "table":
+      return [
+        b.title,
+        ...b.rows.map((r) => `- ${r.what}${r.detail ? ` (${r.detail})` : ""}: ${r.amount}`),
+        ...(b.foot ?? []).map(([k, v]) => `${k}: ${v}`),
+      ].join("\n");
     case "divider":
       return "----";
   }
@@ -199,6 +231,8 @@ interface Frame {
   siteUrl: string;
   /** Why they are getting it , the last line of the footer. */
   reason: string;
+  /** The shop's hours, from the settings. */
+  hours?: string;
 }
 
 function render(f: Frame): Rendered {
@@ -249,7 +283,7 @@ function render(f: Frame): Rendered {
 
     <tr><td style="padding:26px 8px 0;font-family:${SANS};font-size:12px;line-height:1.7;color:${C.muted}">
       <strong style="color:${C.ink2}">${esc(BUSINESS.name)}</strong> · ${esc(BUSINESS.street)}, ${esc(BUSINESS.city)} ${esc(BUSINESS.postcode)}<br>
-      Mon – Sat 10am – 6pm · Sunday 10am – 4pm ·
+      ${esc(f.hours ?? DEFAULT_HOURS)} ·
       <a href="${esc(BUSINESS.phoneHref)}" style="color:${C.muted}">${esc(BUSINESS.phone)}</a><br>
       Guide prices are confirmed on the free measure. Payment is only ever taken in the shop.<br>
       ${esc(f.reason)} <a href="${esc(site)}/privacy/" style="color:${C.muted}">How we look after your details</a>.
@@ -267,7 +301,7 @@ function render(f: Frame): Rendered {
     ...f.blocks.map(blockText).flatMap((t) => [t, ""]),
     "--",
     `${BUSINESS.name}, ${BUSINESS.street}, ${BUSINESS.city} ${BUSINESS.postcode}`,
-    `${BUSINESS.phone} · Mon – Sat 10am – 6pm · Sunday 10am – 4pm`,
+    `${BUSINESS.phone} · ${f.hours ?? DEFAULT_HOURS}`,
     "Guide prices are confirmed on the free measure. Payment is only ever taken in the shop.",
     `${f.reason} Privacy: ${site}/privacy/`,
   ].join("\n");
@@ -296,6 +330,8 @@ export interface BookingData {
 
 export interface Ctx {
   siteUrl: string;
+  /** "Mon – Sat 10am – 6pm · Sunday 10am – 4pm", from the settings. */
+  hours?: string;
 }
 
 const firstName = (name: string) => name.trim().split(/\s+/)[0] || name;
@@ -316,6 +352,7 @@ const referralCallout = (code: string): Block => ({
 export function confirmationEmail(ctx: Ctx, b: BookingData): Rendered {
   return render({
     siteUrl: ctx.siteUrl,
+    hours: ctx.hours,
     subject: `Booked: your free measure on ${longDate(b.date)} (${b.ref})`,
     preheader: `${slotLabel(b.slot)} at ${b.address}. Nothing to pay , we'll ring to confirm within one working day.`,
     reason: REASON,
@@ -356,6 +393,7 @@ export function confirmationEmail(ctx: Ctx, b: BookingData): Rendered {
 export function shopNewBookingEmail(ctx: Ctx, b: BookingData): Rendered {
   return render({
     siteUrl: ctx.siteUrl,
+    hours: ctx.hours,
     subject: `${b.ref} , measure booked, ${longDate(b.date)}, ${slotLabel(b.slot)}`,
     preheader: `${b.name}, ${b.postcode} · ring ${b.phone}`,
     reason: "Sent to the shop for every booking made on the website.",
@@ -375,7 +413,7 @@ export function shopNewBookingEmail(ctx: Ctx, b: BookingData): Rendered {
           ...(b.notes ? ([["Their notes", b.notes]] as Array<[string, string]>) : []),
         ],
       },
-      { kind: "button", label: "Open in the diary", href: `${ctx.siteUrl.replace(/\/$/, "")}/admin/?q=${b.ref}` },
+      { kind: "button", label: "Open in the diary", href: `${ctx.siteUrl.replace(/\/$/, "")}/admin/bookings/${b.ref}/` },
       { kind: "p", text: `Ring them back within one working day on ${b.phone}. Reply to this email to write to them.`, muted: true },
     ],
   });
@@ -385,6 +423,7 @@ export function shopNewBookingEmail(ctx: Ctx, b: BookingData): Rendered {
 export function reminderEmail(ctx: Ctx, b: BookingData): Rendered {
   return render({
     siteUrl: ctx.siteUrl,
+    hours: ctx.hours,
     subject: `Tomorrow: your free measure, ${slotLabel(b.slot)}`,
     preheader: `We'll see you at ${b.address} tomorrow. Reference ${b.ref}.`,
     reason: REASON,
@@ -417,6 +456,7 @@ export function rescheduledEmail(
 ): Rendered {
   return render({
     siteUrl: ctx.siteUrl,
+    hours: ctx.hours,
     subject: `Moved: your free measure is now ${longDate(b.date)}`,
     preheader: `New time: ${slotLabel(b.slot)}. Same reference, ${b.ref}.`,
     reason: REASON,
@@ -443,6 +483,7 @@ export function rescheduledEmail(
 export function cancelledEmail(ctx: Ctx, b: BookingData): Rendered {
   return render({
     siteUrl: ctx.siteUrl,
+    hours: ctx.hours,
     subject: `Cancelled: your free measure on ${longDate(b.date)}`,
     preheader: `Reference ${b.ref} is cancelled. Book again any time , it's still free.`,
     reason: REASON,
@@ -474,6 +515,7 @@ export function cancelledEmail(ctx: Ctx, b: BookingData): Rendered {
 export function thankYouEmail(ctx: Ctx, b: BookingData): Rendered {
   return render({
     siteUrl: ctx.siteUrl,
+    hours: ctx.hours,
     subject: "Thank you from Quinton Carpets",
     preheader: "We hope you love the new floor. A few tips, and something for a friend.",
     reason: "You're getting this because we fitted a floor for you.",
@@ -499,6 +541,134 @@ export function thankYouEmail(ctx: Ctx, b: BookingData): Rendered {
     ],
   });
 }
+
+// ------------------------------------------------------------------
+// Quotations
+// ------------------------------------------------------------------
+
+/** A quotation as the emails need it: the sheet, its number, and how long it stands. */
+export interface QuoteData extends QuoteBody {
+  number: string;
+  validUntil: string;
+}
+
+/** The sheet as a table: every area and item, then the totals. */
+function quoteTable(q: QuoteData): Block {
+  const t = quoteTotals(q);
+  return {
+    kind: "table",
+    title: "Your quotation",
+    rows: [
+      ...q.areas.map((a) => ({
+        what: [a.room, a.product].filter(Boolean).join(": ") || "Area",
+        detail: [sizeLine(a), a.colour, a.priceM2 ? `${money(a.priceM2)}/m²` : ""].filter(Boolean).join(" · "),
+        amount: money(areaAmount(a)),
+      })),
+      ...q.extras.map((e) => ({
+        what: e.label || "Item",
+        detail: e.qty && e.qty !== 1 ? `${e.qty} ${e.unit} × ${money(e.price ?? 0)}` : undefined,
+        amount: money(extraAmount(e)),
+      })),
+    ],
+    foot: [
+      ["Total", money(t.total), true],
+      ...(t.deposit > 0
+        ? ([
+            ["Deposit, paid in the shop", money(t.deposit)],
+            ["Balance on fitting", money(t.balance)],
+          ] as Array<[string, string]>)
+        : []),
+    ],
+  };
+}
+
+/** To the customer, once the owner has approved the quotation. */
+export function quoteEmail(ctx: Ctx, b: BookingData, q: QuoteData): Rendered {
+  const t = quoteTotals(q);
+  return render({
+    siteUrl: ctx.siteUrl,
+    hours: ctx.hours,
+    subject: `Your quotation from Quinton Carpets: ${money(t.total)} (${b.ref})`,
+    preheader: `Quotation ${q.number} for ${b.address}. It stands until ${longDate(q.validUntil)}.`,
+    reason: "You're getting this because we measured up for you.",
+    blocks: [
+      { kind: "eyebrow", text: `Quotation ${q.number}` },
+      { kind: "h1", text: `Here's your quotation, ${firstName(b.name)}.` },
+      {
+        kind: "p",
+        text: `Thanks for having us round. This is the written price for ${b.address}, from the measure${q.salesperson ? ` with ${q.salesperson}` : ""}.`,
+      },
+      { kind: "ticket", label: "Total", value: money(t.total), sub: `Quotation ${q.number} · stands until ${longDate(q.validUntil)}` },
+      quoteTable(q),
+      ...(q.instructions
+        ? [{ kind: "callout", tone: "plain", title: "Special instructions", body: q.instructions } satisfies Block]
+        : []),
+      {
+        kind: "details",
+        rows: [
+          ["Address", `${b.address}, ${b.postcode}`],
+          ...(q.fittingDate ? ([["Fitting date", longDate(q.fittingDate)]] as Array<[string, string]>) : []),
+          ["Reference", b.ref],
+        ],
+      },
+      {
+        kind: "steps",
+        title: "To go ahead",
+        items: [
+          ["Ring us or pop in.", `On ${BUSINESS.phone}, or at the shop on Hagley Road West.`],
+          ["We book the fitting.", "At a time that suits you."],
+          ["You pay in the shop.", "Never online. Nothing on this email asks for a card."],
+        ],
+      },
+      { kind: "button", label: "View your booking", href: bookingUrl(ctx, b.ref) },
+      { kind: "p", text: `Questions about anything on it? Reply to this email or ring ${BUSINESS.phone}.`, muted: true },
+    ],
+  });
+}
+
+/** To the shop, when a member of staff sends a quotation for approval. */
+export function quoteWaitingEmail(ctx: Ctx, b: BookingData, q: QuoteData, id: number): Rendered {
+  const t = quoteTotals(q);
+  return render({
+    siteUrl: ctx.siteUrl,
+    hours: ctx.hours,
+    subject: `Quote to approve: ${b.name}, ${money(t.total)} (${q.number})`,
+    preheader: `${q.salesperson || "Staff"} measured ${b.address}. Check it and send it to the customer.`,
+    reason: "Sent to the shop when a quotation is waiting for approval.",
+    blocks: [
+      { kind: "eyebrow", text: "Waiting for approval" },
+      { kind: "h1", text: `${q.salesperson || "A quote"} for ${b.name}` },
+      { kind: "ticket", label: `Quotation ${q.number}`, value: money(t.total), sub: `${b.address}, ${b.postcode}` },
+      { kind: "details", rows: [["Booking", b.ref], ["Phone", b.phone], ["Measured by", q.salesperson || "Not given"]] },
+      quoteTable(q),
+      ...(q.internalNote ? [{ kind: "callout", tone: "yellow", title: "Note for you", body: q.internalNote } satisfies Block] : []),
+      { kind: "button", label: "Check and approve", href: `${ctx.siteUrl.replace(/\/$/, "")}/admin/quotes/${id}/` },
+      { kind: "p", text: "Nothing goes to the customer until you approve it.", muted: true },
+    ],
+  });
+}
+
+export const SAMPLE_QUOTE: QuoteData = {
+  number: "0012",
+  validUntil: "2026-11-21",
+  salesperson: "Aman",
+  measureDate: "2026-10-22",
+  fittingDate: "2026-11-04",
+  areas: [
+    { room: "Lounge", width: 4.2, length: 4.6, m2: 20, product: "Hagley Twist", colour: "Oatmeal", priceM2: 24.99 },
+    { room: "Stairs and landing", width: null, length: null, m2: 9.5, product: "Hagley Twist", colour: "Oatmeal", priceM2: 24.99 },
+  ],
+  extras: [
+    { label: "Dreamwalk 11mm underlay", qty: 28, unit: "m²", price: 6.99 },
+    { label: "Fitting", qty: 20, unit: "m²", price: 3.75 },
+    { label: "Stairs fitted", qty: 13, unit: "step", price: 8 },
+    { label: "Gripper", qty: 18, unit: "m", price: 0.99 },
+    { label: "Door bars", qty: 2, unit: "each", price: 7 },
+  ],
+  instructions: "Take up the old carpet and take it away. Trim the lounge door after fitting.",
+  internalNote: "",
+  deposit: 200,
+};
 
 /** Sample data, for the previews on /admin/emails/ and the tests. */
 export const SAMPLE_BOOKING: BookingData = {
@@ -526,6 +696,11 @@ export const TEMPLATES = {
   },
   cancelled: { label: "Booking cancelled (customer)", render: (c: Ctx, b: BookingData) => cancelledEmail(c, b) },
   thanks: { label: "Thank you, after fitting (customer)", render: (c: Ctx, b: BookingData) => thankYouEmail(c, b) },
+  quote: { label: "Quotation, once approved (customer)", render: (c: Ctx, b: BookingData) => quoteEmail(c, b, SAMPLE_QUOTE) },
+  quoteWaiting: {
+    label: "Quote to approve (shop)",
+    render: (c: Ctx, b: BookingData) => quoteWaitingEmail(c, b, SAMPLE_QUOTE, 12),
+  },
 } as const;
 
 export type TemplateName = keyof typeof TEMPLATES;

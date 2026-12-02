@@ -2,6 +2,15 @@
 import Base from "../layouts/Base.astro";
 import MapSvg from "../components/MapSvg.astro";
 import { BUSINESS } from "../data/business.ts";
+import { getClosures, getSettings } from "../lib/server/catalogue.ts";
+import { closureDates, hoursRows, hoursSentence, upcomingClosures } from "../lib/hours.ts";
+import { addDaysISO, timeLabel, todayISO } from "../lib/dates.ts";
+
+const { week } = await getSettings();
+const today = todayISO();
+// Holidays in the next three months, so the page never lists next
+// Christmas in January.
+const holidays = upcomingClosures(await getClosures(), today).filter((c) => c.from <= addDaysISO(today, 92));
 ---
 
 <Base
@@ -15,8 +24,7 @@ import { BUSINESS } from "../data/business.ts";
         On the A456, in Quinton.
       </h1>
       <p class="lede" style="margin-bottom:30px">
-        We are open Monday to Saturday 10am till 6pm and Sunday 10am till 4pm. No need to book
-        an appointment, just pop in.
+        We are open {hoursSentence(week)}. No need to book an appointment, just pop in.
       </p>
 
       <a class="maplink" href={BUSINESS.mapsUrl} target="_blank" rel="noopener" aria-label="Open Quinton Carpets in Google Maps">
@@ -49,10 +57,30 @@ import { BUSINESS } from "../data/business.ts";
         <div class="card">
           <h2 style="font-size:1.02rem;font-stretch:112%;font-weight:700">Opening hours</h2>
           <dl class="kv" style="grid-template-columns:auto 1fr; gap:4px 16px; font-size:.9rem">
-            <dt>Mon – Sat</dt><dd class="mono">10:00 – 18:00</dd>
-            <dt>Sunday</dt><dd class="mono">10:00 – 16:00</dd>
+            {hoursRows(week).map(([days, times]) => (
+              <>
+                <dt>{days}</dt>
+                <dd class="mono">{times}</dd>
+              </>
+            ))}
           </dl>
-          <p class="hint">Bank holidays as advertised in the shop window.</p>
+          {holidays.length > 0 ? (
+            <>
+              <h3 style="font-size:.9rem; margin:14px 0 6px">Holiday opening</h3>
+              <dl class="kv" style="grid-template-columns:1fr; gap:2px; font-size:.86rem">
+                {holidays.map((c) => (
+                  <>
+                    <dt style="padding-top:6px">{c.label}</dt>
+                    <dd>
+                      {closureDates(c)}: {c.opens && c.closes ? `${timeLabel(c.opens)} – ${timeLabel(c.closes)}` : "closed"}
+                    </dd>
+                  </>
+                ))}
+              </dl>
+            </>
+          ) : (
+            <p class="hint">Bank holidays as advertised in the shop window.</p>
+          )}
         </div>
       </div>
     </div>

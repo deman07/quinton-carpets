@@ -1,0 +1,53 @@
+---
+/**
+ * Every page of the diary: the owner's admin and the staff portal.
+ *
+ * Not the public site's frame: no shop header, footer or holiday
+ * notice, just the tabs, because this is a tool people use on a
+ * phone at the counter or in somebody's front room. Never cached,
+ * never indexed (src/middleware.ts sees to the headers as well).
+ */
+import "../styles/global.css";
+// The diary's own styles, after the site's. Only diary pages load them:
+// their class names (.hint, .tag, .box) are short and would otherwise
+// reach the public pages.
+import "../styles/admin.css";
+import AdminNav, { type NavKey } from "../components/AdminNav.astro";
+
+interface Props {
+  title: string;
+  current: NavKey;
+  /** The widest the content runs. Lists are narrow; the quote sheet and the product editor are wider. */
+  width?: number;
+}
+
+const { title, current, width = 980 } = Astro.props;
+Astro.response.headers.set("cache-control", "no-store");
+---
+
+<!doctype html>
+<html lang="en-GB">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="robots" content="noindex, nofollow" />
+    <meta name="theme-color" content="#FFC61A" />
+    <title>{title} · Quinton Carpets diary</title>
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      rel="stylesheet"
+      href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@100..125,500..900&family=Hanken+Grotesk:wght@300..700&family=DM+Mono:wght@400;500&display=swap"
+    />
+  </head>
+  <body class="adminbody">
+    <a class="skip" href="#main">Skip to content</a>
+    <AdminNav current={current} />
+    <main id="main" class="admin">
+      <div class="adminwrap" style={`max-width:${width}px`}>
+        <slot />
+      </div>
+    </main>
+  </body>
+</html>

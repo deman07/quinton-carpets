@@ -14,6 +14,7 @@ import { sendBookingEmails } from "../../lib/server/email.ts";
 import { mintBookingRef, mintReferralCode } from "../../lib/codes.ts";
 import { slotKey } from "../../lib/dates.ts";
 import { capacityFor } from "../../lib/server/availability.ts";
+import { getDiaryRules } from "../../lib/server/catalogue.ts";
 
 export const prerender = false;
 
@@ -41,7 +42,7 @@ export const POST: APIRoute = async ({ request }) => {
     );
   }
 
-  const check = validateBooking(raw, now);
+  const check = validateBooking(raw, now, await getDiaryRules());
   if (!check.ok) {
     return json({ error: check.error, field: check.field }, 400);
   }

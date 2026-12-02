@@ -1,0 +1,336 @@
+/* ============================================================
+   The diary: the owner's admin and the staff portal.
+
+   A tool, not a page: used on a phone at the counter and in
+   customers' front rooms, so one column that widens, big tap
+   targets, and nothing that scrolls sideways except the tab row.
+   Built from the same tokens as the site, so it follows the
+   light and dark themes.
+   ============================================================ */
+
+.adminbody{background:var(--surface); min-height:100vh}
+.adminbody .skip{z-index:60}
+/* Anything a script hides stays hidden, whatever display a class gives it. */
+.admin [hidden]{display:none !important}
+
+/* ---- the bar ---- */
+.adminbar{position:sticky; top:0; z-index:40; background:var(--ground); border-bottom:1px solid var(--line)}
+.adminbar-in{display:flex; align-items:center; justify-content:space-between; gap:12px; padding:10px 18px 6px; max-width:1240px; margin:0 auto}
+.adminbrand{display:flex; align-items:baseline; gap:8px; white-space:nowrap; text-decoration:none; color:var(--ink); font-family:"Archivo",sans-serif; font-weight:800; font-stretch:112%; font-size:1.02rem}
+.adminbrand .dot{width:12px; height:12px; border-radius:99px; background:var(--yellow); border:2px solid #15120C; align-self:center}
+.adminbrand .hint{font-family:"DM Mono",monospace; font-size:.68rem; font-weight:500; letter-spacing:.12em; text-transform:uppercase; color:var(--muted)}
+.adminbar .who{display:flex; align-items:center; gap:10px}
+.adminbar .who .hint{font-size:.85rem; color:var(--muted)}
+@media (max-width:560px){
+  .adminbar .who .hint, .adminbrand .hint{display:none}
+}
+.admintabs{display:flex; gap:4px; overflow-x:auto; padding:0 12px; max-width:1240px; margin:0 auto; scrollbar-width:none}
+.admintabs::-webkit-scrollbar{display:none}
+.admintabs a{
+  display:inline-flex; align-items:center; gap:7px; white-space:nowrap; padding:10px 12px 11px;
+  color:var(--ink-2); text-decoration:none; font-weight:700; font-size:.92rem; border-bottom:3px solid transparent;
+}
+.admintabs a:hover{color:var(--ink)}
+.admintabs a[aria-current="page"]{color:var(--ink); border-bottom-color:var(--yellow-deep)}
+.badge{
+  display:inline-grid; place-items:center; min-width:20px; height:20px; padding:0 6px; border-radius:99px;
+  background:var(--yellow); color:#15120C; border:1px solid #15120C; font-family:"DM Mono",monospace; font-size:.7rem; font-weight:500;
+}
+
+/* ---- the page ---- */
+.adminwrap{margin:0 auto; padding:22px 18px 90px}
+.admin h1{font-size:clamp(1.45rem,1.15rem + 1.2vw,2rem); margin:0}
+.admin h2{font-size:1.15rem; margin:0}
+.admin h3{font-size:1rem; margin:0}
+.admin p{margin:0}
+.pagehead{display:flex; flex-wrap:wrap; gap:12px 16px; align-items:center; justify-content:space-between; margin-bottom:18px}
+.pagehead .sub{color:var(--muted); font-size:.9rem; margin-top:4px}
+.pagehead .actions{display:flex; flex-wrap:wrap; gap:8px}
+.crumb{display:inline-flex; gap:6px; align-items:center; font-size:.88rem; font-weight:700; color:var(--ink-2); text-decoration:none; margin-bottom:10px}
+.crumb:hover{color:var(--ink)}
+.stack{display:grid; gap:16px}
+.row2{display:grid; grid-template-columns:repeat(auto-fit,minmax(260px,1fr)); gap:16px; align-items:start}
+.split{display:grid; grid-template-columns:minmax(0,1fr) 320px; gap:18px; align-items:start}
+@media (max-width:900px){
+  /* On a phone the side column's first box (a booking's status) comes
+     to the top; the rest follow the main column. */
+  .split{display:flex; flex-direction:column; align-items:stretch}
+  .split > aside{display:contents}
+  .split > :first-child{order:1}
+  .split > aside > *{order:2}
+  .split > aside > .first{order:0}
+}
+
+/* A white card on the tinted page. */
+.box{background:var(--ground); border:1px solid var(--line); border-radius:var(--r-m); padding:18px}
+.box > h2, .box > .boxhead{margin-bottom:12px}
+.boxhead{display:flex; flex-wrap:wrap; gap:8px 12px; align-items:center; justify-content:space-between}
+.box.flush{padding:0; overflow:hidden}
+.box.warn{border-color:var(--warn); background:var(--warn-bg)}
+.box.attention{border:2px solid var(--yellow-deep)}
+.hint{color:var(--muted); font-size:.85rem}
+.admin .notice{margin-bottom:14px}
+.admin .notice[hidden]{display:none}
+.admin .notice a{color:inherit; font-weight:700}
+.empty{padding:22px 18px; text-align:center; color:var(--muted); font-size:.92rem}
+
+/* ---- the numbers across the top of Bookings ---- */
+.tiles{display:grid; grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); gap:10px; margin-bottom:18px}
+.tile{display:grid; gap:2px; background:var(--ground); border:1px solid var(--line); border-radius:var(--r-m); padding:12px 14px; text-decoration:none; color:var(--ink)}
+.tile b{font-family:"Archivo",sans-serif; font-stretch:112%; font-size:1.6rem; line-height:1.1}
+.tile span{font-size:.82rem; color:var(--muted)}
+a.tile:hover{border-color:var(--line-strong)}
+.tile.hot{border:2px solid var(--yellow-deep); background:var(--yellow-soft)}
+.tile.hot span{color:var(--ink-2)}
+
+/* ---- tabs inside a page ---- */
+.subtabs{display:flex; gap:6px; flex-wrap:wrap; margin-bottom:16px}
+.subtabs a{padding:7px 13px; border-radius:99px; border:1px solid var(--line); background:var(--ground); color:var(--ink-2); text-decoration:none; font-size:.86rem; font-weight:700}
+.subtabs a[aria-current="page"], .subtabs a[aria-current="true"]{background:var(--ink); color:var(--ground); border-color:var(--ink)}
+.subtabs a .badge{margin-left:4px}
+
+/* ---- search ---- */
+.searchbar{display:flex; flex-wrap:wrap; gap:8px; margin-bottom:14px}
+.searchbar input{flex:1 1 260px; min-width:0; border:1px solid var(--line-strong); background:var(--ground); color:var(--ink); border-radius:99px; padding:10px 16px; font:inherit}
+.searchbar select{flex:1 1 auto; max-width:100%; border:1px solid var(--line-strong); background:var(--ground); color:var(--ink); border-radius:99px; padding:9px 12px; font:inherit; font-size:.9rem}
+
+/* ---- the booking list: one tappable row per booking ---- */
+.daygroup{margin-bottom:18px}
+.dayhead{display:flex; flex-wrap:wrap; gap:4px 12px; align-items:baseline; justify-content:space-between; margin:0 2px 8px}
+.dayhead h2{font-size:1rem}
+.dayhead .hint{font-size:.8rem}
+.blist{display:grid; background:var(--ground); border:1px solid var(--line); border-radius:var(--r-m); overflow:hidden}
+.brow{
+  display:grid; grid-template-columns:92px minmax(0,1fr) auto; gap:4px 14px; align-items:center;
+  padding:12px 16px; text-decoration:none; color:var(--ink); border-top:1px solid var(--line);
+}
+.brow:first-child{border-top:0}
+.brow:hover{background:var(--surface)}
+.brow:focus-visible{outline:3px solid var(--yellow-deep); outline-offset:-3px}
+.brow .when{font-family:"DM Mono",monospace; font-size:.78rem; line-height:1.3; color:var(--ink-2)}
+.brow .when b{display:block; font-family:"Hanken Grotesk",sans-serif; font-size:.9rem; color:var(--ink)}
+.brow .main{min-width:0}
+.brow .name{display:block; font-weight:800; overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
+.brow .line{display:block; font-size:.84rem; color:var(--muted); overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
+.brow .side{display:flex; gap:6px; align-items:center; justify-content:flex-end; flex-wrap:wrap}
+.brow[data-cancelled]{opacity:.6}
+.brow[data-cancelled] .name{text-decoration:line-through}
+.brow .flag{font-size:.72rem; font-weight:700; padding:2px 8px; border-radius:99px; background:var(--surface-2); color:var(--ink-2); white-space:nowrap}
+.brow .flag.q{background:var(--yellow-soft); color:var(--ink)}
+.who-badge{
+  display:inline-grid; place-items:center; width:28px; height:28px; border-radius:99px; background:var(--ink); color:var(--ground);
+  font-size:.7rem; font-weight:800; letter-spacing:.02em; flex:none;
+}
+.who-badge.none{background:transparent; color:var(--muted); border:1px dashed var(--line-strong)}
+@media (max-width:560px){
+  .brow{grid-template-columns:70px minmax(0,1fr); padding:12px 14px}
+  .brow .side{grid-column:2; justify-content:flex-start}
+}
+
+/* ---- one booking ---- */
+.bhead{display:grid; gap:8px; margin-bottom:16px}
+.bhead .top{display:flex; flex-wrap:wrap; gap:8px 12px; align-items:center}
+.bhead .ref{font-family:"DM Mono",monospace; font-size:.9rem; color:var(--muted)}
+.bhead .whenbig{font-size:1.05rem; font-weight:700}
+.quickacts{display:flex; flex-wrap:wrap; gap:8px; margin-top:4px}
+.kvs{display:grid; grid-template-columns:120px minmax(0,1fr); gap:8px 14px; font-size:.92rem}
+.kvs dt{color:var(--muted); font-size:.84rem; padding-top:1px}
+.kvs dd{margin:0; font-weight:600; overflow-wrap:anywhere}
+.kvs dd .hint{font-weight:400}
+@media (max-width:480px){ .kvs{grid-template-columns:1fr; gap:2px} .kvs dd{margin-bottom:8px} }
+.custnote{font-size:.92rem; padding:10px 12px; border-radius:var(--r-s); background:var(--surface); border-left:3px solid var(--line-strong); white-space:pre-wrap}
+.pinned{font-size:.92rem; padding:10px 12px; border-radius:var(--r-s); background:var(--yellow-soft); color:var(--ink); border-left:3px solid var(--yellow-deep); white-space:pre-wrap}
+
+/* The history: what happened, who did it, newest at the bottom. */
+.timeline{list-style:none; margin:0; padding:0; display:grid; gap:0}
+.timeline li{display:grid; grid-template-columns:96px minmax(0,1fr); gap:10px; padding:9px 0; border-top:1px solid var(--line); font-size:.88rem}
+.timeline li:first-child{border-top:0}
+.timeline time{font-family:"DM Mono",monospace; font-size:.74rem; color:var(--muted); padding-top:2px}
+.timeline .actor{color:var(--muted); font-size:.8rem}
+.timeline li.note .what{background:var(--surface); border-radius:var(--r-s); padding:8px 10px; white-space:pre-wrap}
+.timeline li.note .what::before{content:"Note · "; font-weight:800}
+
+/* ---- forms in the diary ---- */
+.admin .field{margin-bottom:12px}
+.admin .field input, .admin .field select, .admin .field textarea{font:inherit; padding:10px 12px}
+.admin .field textarea{resize:vertical}
+.formgrid{display:grid; grid-template-columns:repeat(auto-fit,minmax(220px,1fr)); gap:0 14px}
+.formgrid .wide{grid-column:1 / -1}
+.formacts{display:flex; flex-wrap:wrap; gap:10px; align-items:center; margin-top:4px}
+.checks{display:flex; flex-wrap:wrap; gap:8px 16px; margin:2px 0 12px}
+.checks label, .admin .checkrow{display:flex; gap:8px; align-items:center; font-size:.9rem; color:var(--ink); font-weight:600; cursor:pointer}
+.checks input, .admin .checkrow input{width:20px; height:20px; accent-color:var(--yellow-deep); flex:none; margin:0}
+.admin .checkrow{align-items:flex-start; font-weight:400; color:var(--ink-2)}
+.admin .checkrow input{margin-top:1px}
+.inlineform{display:flex; flex-wrap:wrap; gap:8px; align-items:flex-end}
+.inlineform .field{margin:0; flex:1 1 160px}
+.btn.danger{background:transparent; color:var(--err); border-color:var(--err)}
+.btn.danger:hover{background:var(--err-bg)}
+.btn.wide{width:100%}
+.linkbtn{background:none; border:0; padding:0; color:var(--ink); text-decoration:underline; font:inherit; cursor:pointer; font-weight:700}
+.msg{font-size:.86rem; font-weight:600; min-height:1.2em}
+.msg[data-tone="err"]{color:var(--err)}
+.msg[data-tone="ok"]{color:var(--ok)}
+details.fold{border-top:1px solid var(--line); padding-top:10px; margin-top:12px}
+details.fold > summary{cursor:pointer; font-weight:800; font-size:.92rem; list-style:none; display:flex; justify-content:space-between; align-items:center; min-height:32px}
+details.fold > summary::-webkit-details-marker{display:none}
+details.fold > summary::after{content:"+"; font-family:"DM Mono",monospace; font-size:1.1rem}
+details.fold[open] > summary::after{content:"–"}
+details.fold > .foldbody{padding-top:10px}
+
+/* The three windows of a day, with how full each is, for booking by hand and moving. */
+.windows{display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:8px; margin-bottom:12px}
+.windows label{display:grid; gap:2px; padding:10px 12px; border:1px solid var(--line-strong); border-radius:var(--r-s); background:var(--ground); cursor:pointer; position:relative}
+.windows label:has(input:checked){background:var(--ink); color:var(--ground); border-color:var(--ink)}
+.windows label:has(input:checked) .hint{color:var(--ground); opacity:.8}
+.windows label:has(input:focus-visible){outline:3px solid var(--yellow-deep); outline-offset:2px}
+.windows input{position:absolute; opacity:0; pointer-events:none}
+.windows b{font-size:.92rem}
+.windows .hint{font-size:.76rem}
+.windows label[data-state="full"]:not(:has(input:checked)), .windows label[data-state="closed"]:not(:has(input:checked)){border-style:dashed; color:var(--muted)}
+@media (max-width:420px){ .windows{grid-template-columns:1fr} }
+
+/* ---- products ---- */
+.plist{display:grid; background:var(--ground); border:1px solid var(--line); border-radius:var(--r-m); overflow:hidden}
+.prow{display:grid; grid-template-columns:56px minmax(0,1fr) auto; gap:12px; align-items:center; padding:10px 14px; border-top:1px solid var(--line); color:var(--ink); text-decoration:none}
+.prow:first-child{border-top:0}
+.prow:hover{background:var(--surface)}
+.prow .thumb{width:56px; height:56px; border-radius:8px; object-fit:cover; background:var(--surface-2); display:block}
+.prow .name{font-weight:800}
+.prow .line{font-size:.82rem; color:var(--muted)}
+.prow .price{font-family:"DM Mono",monospace; font-weight:500; white-space:nowrap; text-align:right}
+.prow[data-hidden]{opacity:.55}
+.tag{font-size:.7rem; font-weight:700; padding:2px 8px; border-radius:99px; background:var(--surface-2); color:var(--ink-2); white-space:nowrap}
+.tag.off{background:var(--err-bg); color:var(--err)}
+.tag.ok{background:var(--ok-bg); color:var(--ok)}
+
+/* A photo with its buttons. */
+.photoedit{display:grid; grid-template-columns:120px minmax(0,1fr); gap:14px; align-items:center}
+.photoedit .pic{width:120px; height:120px; border-radius:var(--r-m); background:var(--surface-2); object-fit:cover; display:block; border:1px solid var(--line)}
+.photoedit .pic.blank{display:grid; place-items:center; color:var(--muted); font-size:.8rem; text-align:center; padding:8px}
+.photoedit .acts{display:flex; flex-wrap:wrap; gap:8px; align-items:center}
+.photoedit input[type=file]{position:absolute; width:1px; height:1px; opacity:0}
+.photoedit .wide.pic{width:100%; height:auto; aspect-ratio:16/10}
+
+/* The shades of a range: a tile each, in order. */
+.shadeedit{display:grid; grid-template-columns:repeat(auto-fill,minmax(150px,1fr)); gap:10px}
+.shadecard{display:grid; gap:6px; background:var(--surface); border:1px solid var(--line); border-radius:var(--r-m); padding:8px}
+.shadecard .sw{position:relative; aspect-ratio:1; border-radius:8px; overflow:hidden; background:var(--surface-2); display:block; cursor:pointer}
+.shadecard .sw img{width:100%; height:100%; object-fit:cover; display:block}
+.shadecard .sw .tint{position:absolute; inset:0}
+.shadecard .sw .up{position:absolute; inset:auto 6px 6px auto; background:rgba(21,18,12,.78); color:#fff; font-size:.7rem; font-weight:700; padding:3px 8px; border-radius:99px}
+.shadecard input[type=text]{width:100%; border:1px solid var(--line-strong); border-radius:var(--r-s); padding:7px 9px; background:var(--ground); color:var(--ink); font:inherit; font-size:.86rem}
+.shadecard .row{display:flex; gap:4px; align-items:center}
+.shadecard input[type=color]{width:34px; height:30px; padding:0; border:1px solid var(--line); border-radius:6px; background:none; flex:none}
+.shadecard .iconb{border:1px solid var(--line); background:var(--ground); color:var(--ink); border-radius:6px; width:30px; height:30px; cursor:pointer; font-size:.85rem; flex:none}
+.shadecard .iconb:hover{border-color:var(--line-strong)}
+.shadecard .iconb.x{color:var(--err)}
+.shadecard input[type=file]{display:none}
+
+/* Removable little lists: features, roll widths. */
+.tokens{display:flex; flex-wrap:wrap; gap:6px; margin-bottom:8px}
+.tokens span{display:inline-flex; gap:6px; align-items:center; background:var(--surface); border:1px solid var(--line); border-radius:99px; padding:4px 6px 4px 12px; font-size:.86rem}
+.tokens button{border:0; background:var(--surface-2); color:var(--ink); width:22px; height:22px; border-radius:99px; cursor:pointer; line-height:1}
+
+/* Save bar that stays in reach on a long form. */
+.savebar{position:sticky; bottom:0; z-index:30; display:flex; flex-wrap:wrap; gap:10px; align-items:center; justify-content:space-between; background:var(--ground); border:1px solid var(--line); border-radius:var(--r-m); padding:10px 14px; margin-top:16px; box-shadow:0 -8px 24px -18px rgba(21,18,12,.6)}
+
+/* ---- opening hours ---- */
+.week{display:grid; gap:0; background:var(--ground); border:1px solid var(--line); border-radius:var(--r-m); overflow:hidden}
+.weekday{display:grid; grid-template-columns:140px 250px minmax(0,1fr); gap:10px 16px; align-items:center; padding:12px 16px; border-top:1px solid var(--line)}
+.weekday:first-child{border-top:0}
+.weekday .day{display:flex; gap:10px; align-items:center; font-weight:800}
+.weekday .day input{width:20px; height:20px; accent-color:var(--yellow-deep)}
+.weekday .times{display:flex; gap:6px; align-items:center}
+.weekday .times input{border:1px solid var(--line-strong); border-radius:var(--r-s); padding:7px 8px; background:var(--ground); color:var(--ink); font:inherit; font-size:.9rem; width:100%; min-width:0}
+.weekday .checks{margin:0}
+.weekday[data-closed] .times, .weekday[data-closed] .checks{opacity:.35; pointer-events:none}
+@media (max-width:720px){
+  .weekday{grid-template-columns:1fr}
+}
+.hlist{display:grid; background:var(--ground); border:1px solid var(--line); border-radius:var(--r-m); overflow:hidden}
+.hrow{display:grid; grid-template-columns:minmax(0,1fr) auto; gap:6px 12px; align-items:center; padding:12px 16px; border-top:1px solid var(--line)}
+.hrow:first-child{border-top:0}
+.hrow .t{font-weight:800}
+.hrow .d{font-size:.86rem; color:var(--ink-2)}
+.hrow .n{font-size:.8rem; color:var(--muted)}
+.hrow[data-past]{opacity:.55}
+.bankhols{display:flex; flex-wrap:wrap; gap:6px}
+.bankhols button{border:1px solid var(--line); background:var(--ground); color:var(--ink); border-radius:99px; padding:6px 12px; font:inherit; font-size:.84rem; cursor:pointer}
+.bankhols button:hover{border-color:var(--line-strong)}
+.bankhols button[disabled]{opacity:.45; cursor:default; text-decoration:line-through}
+.preview-bar{background:var(--yellow); color:#15120C; border:2px solid #15120C; border-radius:var(--r-s); padding:9px 12px; font-size:.88rem; font-weight:700; text-align:center}
+
+/* ---- staff ---- */
+.people{display:grid; gap:10px}
+.person{background:var(--ground); border:1px solid var(--line); border-radius:var(--r-m); padding:14px 16px}
+.person .top{display:flex; flex-wrap:wrap; gap:8px 12px; align-items:center; justify-content:space-between}
+.person .ident{display:flex; gap:10px; align-items:center; min-width:0}
+.person .ident b{display:block}
+.person .ident .hint{font-family:"DM Mono",monospace; font-size:.78rem; overflow-wrap:anywhere}
+.person .tags{display:flex; flex-wrap:wrap; gap:6px}
+.person[data-off]{opacity:.6}
+.choice{display:grid; gap:8px; margin-bottom:12px}
+.choice label{display:flex; gap:10px; align-items:flex-start; padding:10px 12px; border:1px solid var(--line); border-radius:var(--r-s); background:var(--ground); cursor:pointer}
+.choice label:has(input:checked){border-color:var(--ink); box-shadow:inset 0 0 0 1px var(--ink)}
+.choice input{width:20px; height:20px; accent-color:var(--yellow-deep); margin-top:1px; flex:none}
+.choice b{display:block; font-size:.92rem}
+.choice span{font-size:.84rem; color:var(--muted)}
+.feedrow{display:flex; gap:8px; flex-wrap:wrap}
+.feedrow input{flex:1 1 260px; font-family:"DM Mono",monospace; font-size:.8rem; border:1px solid var(--line-strong); border-radius:var(--r-s); padding:9px 11px; background:var(--ground); color:var(--ink)}
+
+/* ---- the quotation sheet, being filled in ----
+   A line is one row on a desk and a small card on a phone; each
+   field has its own grid area so the two layouts are just a map. */
+.qlines{display:grid; gap:10px}
+.qline{display:grid; gap:6px 8px; align-items:end; padding:10px 12px; border:1px solid var(--line); border-radius:var(--r-m); background:var(--surface)}
+.qline .field{margin:0; min-width:0}
+.qline .field label{font-size:.72rem; font-weight:700; color:var(--muted)}
+.admin .qline .field input, .admin .qline .field select{padding:8px 9px; font-size:.92rem; min-width:0}
+.qline .f-room{grid-area:room} .qline .f-w{grid-area:w} .qline .f-l{grid-area:l} .qline .f-m{grid-area:m}
+.qline .f-prod{grid-area:prod} .qline .f-col{grid-area:col} .qline .f-pr{grid-area:pr}
+.qline .f-item{grid-area:item} .qline .f-qty{grid-area:qty} .qline .f-unit{grid-area:unit} .qline .f-ea{grid-area:ea}
+.qline .f-amt{grid-area:amt; display:grid; gap:2px; text-align:right; padding-bottom:9px}
+.qline .f-amt b{font-family:"DM Mono",monospace; white-space:nowrap}
+.qline .f-x{grid-area:x; margin-bottom:6px}
+.qline .f-roll{grid-area:roll; margin:0; font-size:.82rem}
+.qline .f-roll b{color:var(--ink)}
+.qarea{
+  grid-template-columns:minmax(0,1.3fr) repeat(3,minmax(0,.7fr)) minmax(0,1.7fr) minmax(0,1fr) minmax(0,.8fr) minmax(76px,.8fr) 32px;
+  grid-template-areas:"room w l m prod col pr amt x" "roll roll roll roll roll roll roll roll roll";
+}
+.qextra{
+  grid-template-columns:minmax(0,2.6fr) minmax(0,.7fr) minmax(0,.8fr) minmax(0,.8fr) minmax(76px,.8fr) 32px;
+  grid-template-areas:"item qty unit ea amt x";
+}
+@media (max-width:860px){
+  .qarea{
+    grid-template-columns:repeat(6,minmax(0,1fr));
+    grid-template-areas:"room room room room room x" "w w l l m m" "prod prod prod prod prod prod" "col col col pr pr pr" "roll roll roll roll amt amt";
+  }
+  .qextra{
+    grid-template-columns:repeat(6,minmax(0,1fr));
+    grid-template-areas:"item item item item item x" "qty qty unit unit ea ea" ". . . . amt amt";
+  }
+  .qline .f-amt{padding-bottom:0}
+}
+.iconb{border:1px solid var(--line); background:var(--ground); color:var(--ink); border-radius:6px; width:32px; height:32px; cursor:pointer; font-size:.85rem; justify-self:end}
+.iconb.x{color:var(--err)}
+.quickadd{display:flex; flex-wrap:wrap; gap:6px; margin-bottom:12px}
+.chipbtn{border:1px solid var(--line-strong); background:var(--ground); color:var(--ink); border-radius:99px; padding:7px 12px; font:inherit; font-size:.85rem; font-weight:700; cursor:pointer}
+.chipbtn:hover{background:var(--yellow-soft)}
+.qtotals{display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:12px; align-items:end}
+.qtotals .qt{display:grid; gap:4px}
+.qtotals .qt > span, .qtotals .qt > label{font-size:.85rem; font-weight:700; color:var(--ink)}
+.qtotals .qt b{font-family:"DM Mono",monospace; font-size:1.5rem}
+.qtotals input{border:1px solid var(--line-strong); border-radius:var(--r-s); padding:9px 11px; background:var(--ground); color:var(--ink); font:inherit; font-family:"DM Mono",monospace; font-size:1.05rem}
+@media (max-width:520px){ .qtotals{grid-template-columns:1fr} }
+
+/* Printing a quotation: the sheet alone, on white. */
+.printonly{display:none}
+@media print{
+  .adminbody{background:#fff}
+  .adminbar, .noprint, #quoteform, .savebar, .skip{display:none !important}
+  .printonly{display:block}
+  .adminwrap{padding:0; max-width:none !important}
+}

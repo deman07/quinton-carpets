@@ -1,0 +1,155 @@
+---
+/**
+ * A quotation, laid out like the shop's paper sheet: the shop's name
+ * and numbers across the top, the customer and the dates, the areas
+ * and sizes, the ancillaries, special instructions, and total, deposit
+ * and balance. Read-only. Used in the diary (and for printing) and on
+ * the customer's own booking page, so it carries its own styles.
+ */
+import { BUSINESS } from "../data/business.ts";
+import { longDate } from "../lib/dates.ts";
+import { areaAmount, areaM2, extraAmount, gbp as money, quoteTotals, type QuoteBody } from "../lib/quote.ts";
+
+interface Props {
+  number: string;
+  quote: QuoteBody;
+  customer: { name: string; address: string; postcode: string; phone: string };
+  validUntil?: string | null;
+  /** Hide the phone number on the customer's own copy? It's theirs, so no. */
+  status?: string;
+}
+const { number, quote: q, customer: c, validUntil, status } = Astro.props;
+const t = quoteTotals(q);
+const d = (iso: string | null) => (iso ? longDate(iso).replace(/,/, "") : "");
+---
+
+<article class="qsheet" aria-label={`Quotation ${number}`}>
+  <header class="qs-head">
+    <div>
+      <p class="qs-brand">Quinton Carpets</p>
+      <p class="qs-tag">All combined with our very competitive prices</p>
+      <p class="qs-addr">{BUSINESS.street}, {BUSINESS.city} {BUSINESS.postcode}</p>
+      <p class="qs-addr">Tel {BUSINESS.phone} · Mob {BUSINESS.mobile} · {BUSINESS.email}</p>
+    </div>
+    <div class="qs-no">
+      <p>Quotation sheet</p>
+      <p class="mono">No. {number}</p>
+      {status && <p class="qs-status">{status}</p>}
+    </div>
+  </header>
+
+  <div class="qs-grid">
+    <dl>
+      <dt>Name</dt><dd>{c.name}</dd>
+      <dt>Address</dt><dd>{c.address}</dd>
+      <dt>Postcode</dt><dd>{c.postcode}</dd>
+      <dt>Telephone</dt><dd>{c.phone}</dd>
+    </dl>
+    <dl>
+      <dt>Measure date</dt><dd>{d(q.measureDate) || "–"}</dd>
+      <dt>Fitting date</dt><dd>{d(q.fittingDate) || "To be arranged"}</dd>
+      <dt>Salesperson</dt><dd>{q.salesperson || "–"}</dd>
+      {validUntil && (<><dt>Stands until</dt><dd>{d(validUntil)}</dd></>)}
+    </dl>
+  </div>
+
+  <section>
+    <h3>Area &amp; sizes</h3>
+    {q.areas.length === 0 ? (
+      <p class="qs-none">None.</p>
+    ) : (
+      <table>
+        <thead>
+          <tr><th>Area</th><th>Sizes</th><th class="n">m²</th><th>Product</th><th class="n">£/m²</th><th class="n">Amount</th></tr>
+        </thead>
+        <tbody>
+          {q.areas.map((a) => (
+            <tr>
+              <td data-l="Area">{a.room || "–"}</td>
+              <td data-l="Sizes">{a.width && a.length ? `${a.width} × ${a.length}m` : "–"}</td>
+              <td data-l="m²" class="n">{areaM2(a).toFixed(2)}</td>
+              <td data-l="Product">{[a.product, a.colour].filter(Boolean).join(", ") || "–"}</td>
+              <td data-l="£/m²" class="n">{a.priceM2 ? money(a.priceM2) : "–"}</td>
+              <td data-l="Amount" class="n b">{money(areaAmount(a))}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    )}
+  </section>
+
+  <section>
+    <h3>Ancillaries</h3>
+    {q.extras.length === 0 ? (
+      <p class="qs-none">None.</p>
+    ) : (
+      <table>
+        <thead>
+          <tr><th>Item</th><th class="n">Qty</th><th class="n">Each</th><th class="n">Amount</th></tr>
+        </thead>
+        <tbody>
+          {q.extras.map((e) => (
+            <tr>
+              <td data-l="Item">{e.label || "–"}</td>
+              <td data-l="Qty" class="n">{e.qty ?? "–"} {e.unit}</td>
+              <td data-l="Each" class="n">{e.price !== null ? money(e.price) : "–"}</td>
+              <td data-l="Amount" class="n b">{money(extraAmount(e))}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    )}
+  </section>
+
+  <section>
+    <h3>Special instructions</h3>
+    <p class="qs-instr">{q.instructions || "None."}</p>
+  </section>
+
+  <dl class="qs-totals">
+    <dt>Total</dt><dd>{money(t.total)}</dd>
+    <dt>Deposit</dt><dd>{money(t.deposit)}</dd>
+    <dt>Balance</dt><dd>{money(t.balance)}</dd>
+  </dl>
+  <p class="qs-fine">Payment is taken in the shop, never online.</p>
+</article>
+
+<style>
+  .qsheet{background:#fff; color:#15120C; border:2px solid #15120C; border-radius:14px; padding:22px; display:grid; gap:18px; font-size:.92rem}
+  .qsheet p{margin:0}
+  .qs-head{display:flex; flex-wrap:wrap; gap:12px 24px; justify-content:space-between; border-bottom:4px solid #FFC61A; padding-bottom:14px}
+  .qs-brand{font-family:"Archivo",sans-serif; font-weight:900; font-stretch:112%; font-size:1.6rem; letter-spacing:-.01em; line-height:1}
+  .qs-tag{font-family:"DM Mono",monospace; font-size:.66rem; letter-spacing:.12em; text-transform:uppercase; margin:6px 0 8px}
+  .qs-addr{font-size:.8rem; color:#3E382D}
+  .qs-no{text-align:right; display:grid; gap:2px; align-content:start}
+  .qs-no p:first-child{font-weight:800}
+  .qs-no .mono{font-family:"DM Mono",monospace; font-size:1.2rem}
+  .qs-status{font-size:.72rem; font-weight:700; background:#FFE9A8; border-radius:99px; padding:2px 10px; justify-self:end}
+  .qs-grid{display:grid; grid-template-columns:repeat(auto-fit,minmax(240px,1fr)); gap:0 24px}
+  .qs-grid dl{display:grid; grid-template-columns:110px 1fr; margin:0}
+  .qs-grid dt, .qs-totals dt{font-family:"DM Mono",monospace; font-size:.66rem; letter-spacing:.1em; text-transform:uppercase; color:#7C7466; padding:8px 0; border-bottom:1px solid #DFDACE}
+  .qs-grid dd{margin:0; padding:7px 0; border-bottom:1px solid #DFDACE; font-weight:700; overflow-wrap:anywhere}
+  .qsheet h3{font-family:"DM Mono",monospace; font-size:.72rem; letter-spacing:.14em; text-transform:uppercase; margin:0 0 8px; color:#3E382D}
+  .qsheet table{width:100%; border-collapse:collapse}
+  .qsheet th{font-size:.72rem; text-align:left; color:#7C7466; font-weight:700; padding:6px 8px 6px 0; border-bottom:2px solid #15120C}
+  .qsheet td{padding:8px 8px 8px 0; border-bottom:1px solid #DFDACE; vertical-align:top}
+  .qsheet .n{text-align:right; font-family:"DM Mono",monospace; white-space:nowrap}
+  .qsheet .b{font-weight:700}
+  .qs-none{color:#7C7466}
+  .qs-instr{white-space:pre-wrap; min-height:2.4em; border:1px dashed #DFDACE; border-radius:8px; padding:10px 12px}
+  .qs-totals{display:grid; grid-template-columns:auto 160px; justify-content:end; margin:0; gap:0}
+  .qs-totals dd{margin:0; text-align:right; font-family:"DM Mono",monospace; font-size:1.05rem; padding:6px 0; border-bottom:1px solid #DFDACE}
+  .qs-totals dt{text-align:right; padding-right:16px}
+  .qs-totals dd:first-of-type{font-size:1.3rem; font-weight:700}
+  .qs-fine{font-size:.76rem; color:#7C7466; text-align:right}
+  @media (max-width:640px){
+    .qsheet{padding:16px}
+    .qsheet thead{display:none}
+    .qsheet tr{display:grid; grid-template-columns:1fr 1fr; gap:2px 10px; padding:8px 0; border-bottom:1px solid #DFDACE}
+    .qsheet td{border:0; padding:2px 0; text-align:left !important}
+    .qsheet td::before{content:attr(data-l) " "; font-family:"DM Mono",monospace; font-size:.62rem; text-transform:uppercase; color:#7C7466; display:block}
+  }
+  @media print{
+    .qsheet{border:0; padding:0; font-size:10.5pt}
+  }
+</style>

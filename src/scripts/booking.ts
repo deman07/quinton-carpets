@@ -12,7 +12,7 @@
  */
 
 import {
-  HORIZON_DAYS,
+  DEFAULT_RULES,
   addDaysISO,
   isBookableDate,
   longDate,
@@ -25,6 +25,7 @@ import {
   slotsFor,
   toISO,
   todayISO,
+  type DiaryRules,
 } from "../lib/dates.ts";
 
 const form = document.querySelector<HTMLFormElement>("#bookForm");
@@ -39,8 +40,16 @@ if (form && cal) {
   const esc = (s: string) =>
     String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
 
+  // The shop's week and holidays, exactly as the server reads them.
+  let rules: DiaryRules = DEFAULT_RULES;
+  try {
+    rules = JSON.parse(calRoot.dataset.rules ?? "null") ?? DEFAULT_RULES;
+  } catch {
+    /* the built-in week; the server still refuses a closed window */
+  }
+
   const today = todayISO();
-  const horizon = addDaysISO(today, HORIZON_DAYS);
+  const horizon = addDaysISO(today, rules.horizonDays);
 
   const dateInput = $<HTMLInputElement>("#bDate")!;
   const slotInput = $<HTMLInputElement>("#bSlot")!;
@@ -67,7 +76,7 @@ if (form && cal) {
   /* ---------------- the calendar ---------------- */
   function drawCal() {
     const [vy, vm] = view.split("-").map(Number) as [number, number];
-    const { lead, days } = monthGrid(vy, vm, undefined, full);
+    const { lead, days } = monthGrid(vy, vm, undefined, full, rules);
 
     const prev = vm === 1 ? toISO(vy - 1, 12, 1).slice(0, 7) : toISO(vy, vm - 1, 1).slice(0, 7);
     const next = vm === 12 ? toISO(vy + 1, 1, 1).slice(0, 7) : toISO(vy, vm + 1, 1).slice(0, 7);
@@ -88,7 +97,8 @@ if (form && cal) {
           (d) =>
             `<button type="button" data-d="${d.iso}"${d.bookable ? "" : " disabled"}` +
             `${selected === d.iso ? ' class="on"' : ""} aria-pressed="${selected === d.iso}"` +
-            ` aria-label="${esc(shortDate(d.iso) + (d.full ? ", fully booked" : ""))}">${d.day}</button>`,
+            ` aria-label="${esc(shortDate(d.iso) + (d.full ? ", fully booked" : d.closed ? `, ${d.closed}` : ""))}"` +
+            `${d.closed ? ` title="${esc(d.closed)}"` : ""}>${d.day}</button>`,
         )
         .join("");
 
@@ -114,16 +124,15 @@ if (form && cal) {
     const box = $("#slots")!;
     const hint = $("#slotHint")!;
 
-    if (!selected || !isBookableDate(selected)) {
-      box.innerHTML = slotsFor(today)
+    if (!selected || !isBookableDate(selected, undefined, rules)) {
+      box.innerHTML = slotsFor(today, undefined, rules)
         .map((s) => `<button type="button" disabled>${s.title}<br><span class="hint">${s.when}</span></button>`)
         .join("");
-      hint.textContent =
-        "Choose a date first. We measure Monday to Saturday, and Sunday mornings.";
+      hint.textContent = (hint as HTMLElement).dataset.before ?? "Choose a date first.";
       return;
     }
 
-    const slots = slotsFor(selected, full);
+    const slots = slotsFor(selected, full, rules);
     box.innerHTML = slots
       .map(
         (s) =>
@@ -135,7 +144,7 @@ if (form && cal) {
 
     // Sunday and a full window both say why, rather than just
     // greying a box out.
-    hint.textContent = slotHint(selected, full);
+    hint.textContent = slotHint(selected, full, rules);
 
     box.querySelectorAll<HTMLButtonElement>("button:not([disabled])").forEach((b) =>
       b.addEventListener("click", () => {
@@ -229,7 +238,7 @@ if (form && cal) {
         full.add(slotKey(selected, selectedSlot));
         selectedSlot = null;
         slotInput.value = "";
-        if (!slotsFor(selected, full).some((s) => s.available)) {
+        if (!slotsFor(selected, full, rules).some((s) => s.available)) {
           selected = null;
           dateInput.value = "";
         }

@@ -5,19 +5,21 @@
  */
 
 import type { APIRoute } from "astro";
+import { SOURCE_LABEL } from "../../lib/admin.ts";
 import { listBookings, readFilter } from "../../lib/server/diary.ts";
 import { slotLabel, todayISO } from "../../lib/dates.ts";
 import { cell } from "../../lib/csv.ts";
 
 export const prerender = false;
 
-export const GET: APIRoute = async ({ url }) => {
+export const GET: APIRoute = async ({ url, locals }) => {
   const today = todayISO();
-  const rows = await listBookings(readFilter(url, today), today);
+  const rows = await listBookings(readFilter(url, today), today, locals.staff);
 
   const header = [
     "Reference", "Date", "Window", "Status", "Name", "Phone", "Email", "Address", "Postcode",
     "Their notes", "Shop notes", "Estimate", "Referred by", "Their code", "Booked at",
+    "Who's going", "How they booked", "Quotation",
   ];
   const lines = [
     header.join(","),
@@ -25,6 +27,7 @@ export const GET: APIRoute = async ({ url }) => {
       [
         r.ref, r.date, slotLabel(r.slot), r.status, r.name, r.phone, r.email, r.address, r.postcode,
         r.notes, r.staff_notes, r.estimate_code, r.referred_by, r.code, r.created_at,
+        r.assigned_name, SOURCE_LABEL[r.source ?? "website"] ?? r.source, r.quote_status,
       ]
         .map(cell)
         .join(","),

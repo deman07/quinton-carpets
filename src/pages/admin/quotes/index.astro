@@ -1,0 +1,98 @@
+---
+/**
+ * /admin/quotes/ , the quotations. The owner sees every one, starting
+ * with those waiting for approval. Anybody else sees the ones they
+ * wrote, and those on bookings given to them.
+ */
+import Admin from "../../../layouts/Admin.astro";
+import { listQuotes } from "../../../lib/server/quotes.ts";
+import { isOwner } from "../../../lib/server/auth.ts";
+import { db } from "../../../lib/server/db.ts";
+import { quoteNumber, quoteStatusLabel, stamp } from "../../../lib/admin.ts";
+import { money } from "../../../lib/pricing.ts";
+
+export const prerender = false;
+
+const me = Astro.locals.staff!;
+const owner = isOwner(me);
+const tabs = owner
+  ? [
+      { key: "submitted", label: "Waiting for approval" },
+      { key: "open", label: "Being written or sent back" },
+      { key: "approved", label: "Approved" },
+      { key: "all", label: "All" },
+    ]
+  : [
+      { key: "open", label: "To finish" },
+      { key: "submitted", label: "With the owner" },
+      { key: "approved", label: "Approved" },
+      { key: "all", label: "All" },
+    ];
+const asked = Astro.url.searchParams.get("show") ?? "";
+const show = tabs.some((t) => t.key === asked) ? asked : tabs[0]!.key;
+const rows = await listQuotes(me, show === "all" ? "" : show);
+
+// How many in each tab, for the badges.
+const { results: counts } = await db
+  .prepare(
+    owner
+      ? `SELECT status, count(*)::int AS n FROM quotes GROUP BY status`
+      : `SELECT q.status, count(*)::int AS n FROM quotes q JOIN bookings b ON b.ref = q.ref
+          WHERE q.author_id = ?1 OR b.assigned_to = ?1 GROUP BY q.status`,
+  )
+  .bind(...(owner ? [] : [me.id]))
+  .all<{ status: string; n: number }>();
+const n = (k: string) =>
+  k === "open"
+    ? counts.filter((c) => c.status === "draft" || c.status === "returned").reduce((s, c) => s + Number(c.n), 0)
+    : Number(counts.find((c) => c.status === k)?.n ?? 0);
+const highlight = owner ? "submitted" : "open";
+---
+
+<Admin title={owner ? "Quotes" : "My quotes"} current="quotes">
+  <div class="pagehead">
+    <div>
+      <h1>{owner ? "Quotes" : "My quotes"}</h1>
+      <p class="sub">
+        {owner
+          ? "Written at the measure. Nothing goes to the customer until you approve it."
+          : "Start a quotation from the booking, at the measure. The owner checks it before it goes to the customer."}
+      </p>
+    </div>
+  </div>
+
+  <nav class="subtabs" aria-label="Which quotes">
+    {tabs.map((t) => (
+      <a href={`/admin/quotes/?show=${t.key}`} aria-current={t.key === show ? "page" : undefined}>
+        {t.label}
+        {t.key === highlight && n(t.key) > 0 && <span class="badge">{n(t.key)}</span>}
+      </a>
+    ))}
+  </nav>
+
+  {rows.length === 0 ? (
+    <p class="box empty">
+      {show === "submitted" && owner
+        ? "Nothing waiting for you."
+        : show === "open"
+          ? "Nothing to finish."
+          : "None yet."}
+    </p>
+  ) : (
+    <div class="blist">
+      {rows.map((q) => (
+        <a class="brow" href={`/admin/quotes/${q.id}/`} style="grid-template-columns:84px minmax(0,1fr) auto">
+          <span class="when"><b>No. {quoteNumber(q.id)}</b>{stamp(q.updated_at)}</span>
+          <span class="main">
+            <span class="name">{q.name} · {money(Number(q.total))}</span>
+            <span class="line">{q.postcode} · {q.address} · {q.salesperson || q.author_name || "No salesperson"}</span>
+          </span>
+          <span class="side">
+            {q.status === "returned" && q.owner_note && <span class="flag" title={q.owner_note}>Has a note</span>}
+            <span class="flag q">{quoteStatusLabel(q.status)}</span>
+          </span>
+        </a>
+      ))}
+    </div>
+  )}
+</Admin>

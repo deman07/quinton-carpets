@@ -1,0 +1,90 @@
+---
+/**
+ * /admin/products/ , every range, hidden ones included. Tap one to
+ * change anything about it: prices, photos, shades, details. Owner only.
+ */
+import Admin from "../../../layouts/Admin.astro";
+import ProductTabs from "../../../components/admin/ProductTabs.astro";
+import { allRanges, MATERIALS_ALL } from "../../../lib/server/products.ts";
+import { squarePhoto } from "../../../lib/photo.ts";
+import { swatchStyle, type Pile } from "../../../lib/textures.ts";
+import { money } from "../../../lib/pricing.ts";
+
+export const prerender = false;
+
+const q = (Astro.url.searchParams.get("q") ?? "").trim().slice(0, 60);
+const material = Astro.url.searchParams.get("material") ?? "";
+const show = Astro.url.searchParams.get("show") ?? "";
+const doneMsg = Astro.url.searchParams.get("done")?.slice(0, 200) ?? "";
+
+const all = await allRanges();
+const needle = q.toLowerCase();
+const rows = all.filter(
+  (r) =>
+    (!material || r.material === material) &&
+    (show === "hidden" ? !r.active : show === "noprice" ? r.price === null : show === "nophoto" ? !r.photo_url : true) &&
+    (!needle || `${r.name} ${r.brand ?? ""} ${r.category ?? ""} ${r.spec}`.toLowerCase().includes(needle)),
+);
+const thumbs = await Promise.all(rows.map((r) => (r.photo_url ? squarePhoto(r.photo_url, 160, 70).catch(() => null) : null)));
+const count = (m: string) => all.filter((r) => r.material === m).length;
+---
+
+<Admin title="Products" current="products" width={980}>
+  <div class="pagehead">
+    <div>
+      <h1>Products</h1>
+      <p class="sub">{all.length} ranges, {all.filter((r) => r.active).length} on the website. Changes show on the site straight away.</p>
+    </div>
+    <div class="actions">
+      <a class="btn yellow sm" href="/admin/products/new/">+ Add a range</a>
+    </div>
+  </div>
+
+  <ProductTabs current="ranges" />
+  {doneMsg && <p class="notice ok" role="status">{doneMsg}</p>}
+
+  <form method="get" class="searchbar" role="search">
+    <label class="visually-hidden" for="pq">Search ranges</label>
+    <input id="pq" name="q" type="search" value={q} placeholder="Search by name, brand or spec" />
+    <label class="visually-hidden" for="pm">Material</label>
+    <select id="pm" name="material" onchange="this.form.submit()">
+      <option value="">Everything</option>
+      {MATERIALS_ALL.map((m) => <option value={m} selected={material === m}>{m} ({count(m)})</option>)}
+    </select>
+    <label class="visually-hidden" for="ps">Show</label>
+    <select id="ps" name="show" onchange="this.form.submit()">
+      <option value="">On the website and hidden</option>
+      <option value="hidden" selected={show === "hidden"}>Hidden only</option>
+      <option value="noprice" selected={show === "noprice"}>No price yet</option>
+      <option value="nophoto" selected={show === "nophoto"}>No photo yet</option>
+    </select>
+    <button class="btn sm" type="submit">Search</button>
+  </form>
+
+  {rows.length === 0 ? (
+    <p class="box empty">Nothing matches. <a href="/admin/products/">Show everything</a>.</p>
+  ) : (
+    <div class="plist">
+      {rows.map((r, i) => (
+        <a class="prow" href={`/admin/products/${r.id}/`} data-hidden={r.active ? undefined : ""}>
+          {thumbs[i] ? (
+            <img class="thumb" src={thumbs[i]} alt="" width="56" height="56" loading="lazy" />
+          ) : (
+            <span class="thumb" style={swatchStyle({ pile: r.pile as Pile, colours: r.colours })} aria-hidden="true"></span>
+          )}
+          <span>
+            <span class="name">{r.name}</span>
+            <span class="line" style="display:block">
+              {[r.brand, r.category ?? r.material, r.colour_names.length ? `${r.colour_names.length} shades` : null].filter(Boolean).join(" · ")}
+            </span>
+          </span>
+          <span style="display:grid; gap:4px; justify-items:end">
+            <span class="price">{r.price === null ? "No price" : `${r.price_from ? "from " : ""}${money(r.price)}/m²`}</span>
+            {!r.active && <span class="tag off">Hidden</span>}
+            {r.showcase && <span class="tag">Home banner {r.showcase}</span>}
+          </span>
+        </a>
+      ))}
+    </div>
+  )}
+</Admin>

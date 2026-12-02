@@ -1,0 +1,111 @@
+---
+/**
+ * /admin/products/website/ , the site's own pictures (Aman's photo on
+ * the home page, the picture shown when a link is shared), where the
+ * booking emails go, and how long a quotation stands. Owner only.
+ */
+import Admin from "../../../layouts/Admin.astro";
+import ProductTabs from "../../../components/admin/ProductTabs.astro";
+import { db } from "../../../lib/server/db.ts";
+import { forget, getSettings } from "../../../lib/server/catalogue.ts";
+import { getEnv } from "../../../lib/server/env.ts";
+import { BUSINESS } from "../../../data/business.ts";
+import { isMedia } from "../../../lib/photo.ts";
+
+export const prerender = false;
+
+const PHOTO = /^(\/[\w./-]+|https:\/\/[^\s"'<>]+)$/;
+let error = "";
+if (Astro.request.method === "POST") {
+  const form = await Astro.request.formData();
+  const str = (k: string, max = 400) => String(form.get(k) ?? "").trim().slice(0, max);
+  const about = str("about_photo");
+  const og = str("og_image");
+  const shop = str("shop_email", 200);
+  const valid = Math.round(Number(str("quote_valid_days", 4)));
+  if ((about && !PHOTO.test(about)) || (og && !PHOTO.test(og))) error = "A photo address isn't right. Upload it here instead.";
+  else if (shop && !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(shop)) error = "That doesn't look like an email address.";
+  else if (!(valid >= 7 && valid <= 365)) error = "A quotation stands for between 7 and 365 days.";
+  else {
+    await db
+      .prepare(`UPDATE settings SET about_photo = ?1, og_image = ?2, shop_email = ?3, quote_valid_days = ?4 WHERE id = 1`)
+      .bind(about || null, og || "/og.jpg", shop || null, valid)
+      .run();
+    forget("settings");
+    return Astro.redirect(`/admin/products/website/?done=${encodeURIComponent("Saved. It's on the website now.")}`, 303);
+  }
+  Astro.response.status = 400;
+}
+
+const s = await getSettings();
+const fallbackShop = getEnv().SHOP_EMAIL ?? BUSINESS.email;
+const doneMsg = Astro.url.searchParams.get("done")?.slice(0, 200) ?? "";
+const pic = (src: string | null) => (src ? (isMedia(src) ? `${src}?w=640` : src) : "");
+---
+
+<Admin title="Website" current="products" width={860}>
+  <div class="pagehead">
+    <div>
+      <h1>Products</h1>
+      <p class="sub">The website's own pictures, where booking emails go, and how long a quotation stands.</p>
+    </div>
+  </div>
+  <ProductTabs current="website" />
+  {doneMsg && <p class="notice ok" role="status">{doneMsg}</p>}
+  {error && <p class="notice warn" role="alert">{error}</p>}
+
+  <form method="post" class="stack" id="siteform">
+    <section class="box">
+      <h2>About Us photo</h2>
+      <p class="hint" style="margin:6px 0 12px">On the home page, beside the shop's story.</p>
+      <div class="photoedit" data-upload data-kind="wide" data-label="About Us photo" data-empty="No photo: the section shows without one">
+        {s.aboutPhoto ? <img class="pic" src={pic(s.aboutPhoto)} alt="" /> : <span class="pic blank">No photo</span>}
+        <div class="acts">
+          <label class="btn ghost sm">Upload a photo<input type="file" accept="image/*" data-file /></label>
+          <button class="linkbtn" type="button" data-clear hidden={!s.aboutPhoto}>Remove</button>
+          <span class="msg" data-msg role="status" aria-live="polite"></span>
+          <input type="hidden" name="about_photo" value={s.aboutPhoto ?? ""} data-value />
+        </div>
+      </div>
+    </section>
+
+    <section class="box">
+      <h2>Share picture</h2>
+      <p class="hint" style="margin:6px 0 12px">What shows when someone sends a link to the site on WhatsApp, Facebook or a text. Cropped to 1200 × 630.</p>
+      <div class="photoedit" data-upload data-kind="share" data-label="Share picture">
+        <img class="pic" src={pic(s.ogImage)} alt="" style="aspect-ratio:1200/630; height:auto" />
+        <div class="acts">
+          <label class="btn ghost sm">Upload a picture<input type="file" accept="image/*" data-file /></label>
+          <span class="msg" data-msg role="status" aria-live="polite"></span>
+          <input type="hidden" name="og_image" value={s.ogImage} data-value />
+        </div>
+      </div>
+    </section>
+
+    <section class="box">
+      <h2>Email and quotations</h2>
+      <div class="formgrid" style="margin-top:12px">
+        <div class="field">
+          <label for="shop_email">Where new booking emails go</label>
+          <input id="shop_email" name="shop_email" type="email" value={s.shopEmail ?? ""} placeholder={fallbackShop} />
+          <span class="hint">Empty uses {fallbackShop}.</span>
+        </div>
+        <div class="field">
+          <label for="quote_valid_days">A quotation stands for <span class="hint">· days</span></label>
+          <input id="quote_valid_days" name="quote_valid_days" type="number" min="7" max="365" value={s.quoteValidDays} />
+          <span class="hint">Printed on every quotation.</span>
+        </div>
+      </div>
+    </section>
+
+    <div class="savebar">
+      <span class="hint">Uploaded photos are kept once you save.</span>
+      <button class="btn yellow sm" type="submit">Save</button>
+    </div>
+  </form>
+
+  <script>
+    import { initUploaders } from "../../../scripts/products.ts";
+    initUploaders();
+  </script>
+</Admin>

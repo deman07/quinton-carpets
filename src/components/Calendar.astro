@@ -8,10 +8,13 @@ import {
   todayISO,
   parseISO,
   toISO,
-  HORIZON_DAYS,
   addDaysISO,
+  DEFAULT_RULES,
+  SLOTS,
+  type DiaryRules,
   type FullSlots,
 } from "../lib/dates.ts";
+import { measureSentence } from "../lib/hours.ts";
 
 interface Props {
   /** Currently chosen date, "YYYY-MM-DD", or null. */
@@ -21,12 +24,14 @@ interface Props {
   view: string;
   /** Windows already at capacity. */
   full: FullSlots;
+  /** The shop's week and holidays. */
+  rules?: DiaryRules;
 }
-const { selected, selectedSlot, view, full } = Astro.props;
+const { selected, selectedSlot, view, full, rules = DEFAULT_RULES } = Astro.props;
 
 const today = todayISO();
 const [vy, vm] = view.split("-").map(Number) as [number, number];
-const { lead, days } = monthGrid(vy, vm, undefined, full);
+const { lead, days } = monthGrid(vy, vm, undefined, full, rules);
 
 // Month navigation can never go back before today, and never past
 // the end of the diary.
@@ -34,10 +39,11 @@ const prevMonth = vm === 1 ? toISO(vy - 1, 12, 1).slice(0, 7) : toISO(vy, vm - 1
 const nextMonth = vm === 12 ? toISO(vy + 1, 1, 1).slice(0, 7) : toISO(vy, vm + 1, 1).slice(0, 7);
 const firstOfView = toISO(vy, vm, 1);
 const canGoBack = firstOfView > today;
-const horizon = addDaysISO(today, HORIZON_DAYS);
+const horizon = addDaysISO(today, rules.horizonDays);
 const canGoForward = toISO(...(nextMonth.split("-").map(Number) as [number, number]), 1) <= horizon;
 
-const slots = selected && parseISO(selected) ? slotsFor(selected, full) : null;
+const slots = selected && parseISO(selected) ? slotsFor(selected, full, rules) : null;
+const before = `Choose a date first. ${measureSentence(rules.week)}`;
 ---
 
 {/* The buttons below belong to the #datepick form, which lives
@@ -51,6 +57,7 @@ const slots = selected && parseISO(selected) ? slotsFor(selected, full) : null;
     data-horizon={horizon}
     data-view={view}
     data-full={JSON.stringify([...full])}
+    data-rules={JSON.stringify(rules)}
   >
     <div class="calhead">
       <button
@@ -91,7 +98,8 @@ const slots = selected && parseISO(selected) ? slotsFor(selected, full) : null;
             disabled={!d.bookable}
             class={selected === d.iso ? "on" : undefined}
             aria-pressed={selected === d.iso ? "true" : "false"}
-            aria-label={d.full ? `${shortDate(d.iso)}, fully booked` : shortDate(d.iso)}
+            aria-label={d.full ? `${shortDate(d.iso)}, fully booked` : d.closed ? `${shortDate(d.iso)}, ${d.closed}` : shortDate(d.iso)}
+            title={d.closed ?? undefined}
           >
             {d.day}
           </button>
@@ -104,11 +112,7 @@ const slots = selected && parseISO(selected) ? slotsFor(selected, full) : null;
     <p style="font-size:.85rem; font-weight:700; margin-bottom:10px" id="slotlabel">Time window</p>
     <div class="slots" id="slots" role="group" aria-labelledby="slotlabel">
       {
-        (slots ?? [
-          { key: "am", title: "Morning", when: "10am – 1pm", available: false, full: false },
-          { key: "pm", title: "Afternoon", when: "1pm – 4pm", available: false, full: false },
-          { key: "eve", title: "Late", when: "4pm – 6pm", available: false, full: false },
-        ]).map((s) => (
+        (slots ?? SLOTS.map((s) => ({ ...s, available: false, full: false, closed: null }))).map((s) => (
           <button
             type="submit"
             form="datepick"
@@ -127,11 +131,11 @@ const slots = selected && parseISO(selected) ? slotsFor(selected, full) : null;
       }
     </div>
 
-    <p class="hint" style="margin-top:10px" id="slotHint">
+    <p class="hint" style="margin-top:10px" id="slotHint" data-before={before}>
       {
         selected
-          ? slotHint(selected, full)
-          : "Choose a date first. We measure Monday to Saturday, and Sunday mornings."
+          ? slotHint(selected, full, rules)
+          : before
       }
     </p>
 

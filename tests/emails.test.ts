@@ -28,7 +28,11 @@ describe("every email", () => {
 
     it(`${name}: never asks for money on the website`, () => {
       const t = mail.text.toLowerCase();
-      for (const word of ["pay now", "card number", "deposit", "checkout"]) expect(t).not.toContain(word);
+      for (const word of ["pay now", "card number", "checkout"]) expect(t).not.toContain(word);
+      // A quotation shows the deposit the shop takes at the counter, as
+      // the paper sheet always did, but only ever as paid in the shop.
+      const lines = t.split("\n").filter((l) => l.includes("deposit"));
+      for (const line of lines) expect(line, line).toContain("paid in the shop");
     });
 
     it(`${name}: links only to the shop's own site, the phone or the map`, () => {

@@ -1,0 +1,90 @@
+---
+/**
+ * /admin/products/prices/ , every range's guide price on one page, for
+ * when the price list changes. Only the rows that changed are saved,
+ * together, so it's all or nothing. Owner only.
+ */
+import Admin from "../../../layouts/Admin.astro";
+import ProductTabs from "../../../components/admin/ProductTabs.astro";
+import { db } from "../../../lib/server/db.ts";
+import { forget } from "../../../lib/server/catalogue.ts";
+import { allRanges, MATERIALS_ALL } from "../../../lib/server/products.ts";
+
+export const prerender = false;
+
+let error = "";
+if (Astro.request.method === "POST") {
+  const form = await Astro.request.formData();
+  const before = await allRanges();
+  const changes = [];
+  for (const r of before) {
+    if (!form.has(`price_${r.id}`)) continue;
+    const raw = String(form.get(`price_${r.id}`) ?? "").trim();
+    const price = raw === "" ? null : Number(raw);
+    if (price !== null && !(price > 0 && price < 10000)) {
+      error = `${r.name}: the price has to be more than £0, or empty for "coming soon".`;
+      break;
+    }
+    const from = form.get(`from_${r.id}`) === "on";
+    const active = form.get(`active_${r.id}`) === "on";
+    if (price !== r.price || from !== r.price_from || active !== r.active) {
+      changes.push(
+        db.prepare(`UPDATE ranges SET price = ?2, price_from = ?3, active = ?4 WHERE id = ?1`).bind(r.id, price, from, active),
+      );
+    }
+  }
+  if (!error) {
+    if (changes.length) await db.batch(changes);
+    forget("ranges");
+    return Astro.redirect(
+      `/admin/products/prices/?done=${encodeURIComponent(changes.length ? `${changes.length} range${changes.length === 1 ? "" : "s"} updated. Live on the website now.` : "Nothing had changed.")}`,
+      303,
+    );
+  }
+  Astro.response.status = 400;
+}
+
+const all = await allRanges();
+const doneMsg = Astro.url.searchParams.get("done")?.slice(0, 200) ?? "";
+---
+
+<Admin title="Quick prices" current="products" width={980}>
+  <div class="pagehead">
+    <div>
+      <h1>Products</h1>
+      <p class="sub">Every guide price on one page. Change what you need, then save once at the bottom.</p>
+    </div>
+  </div>
+  <ProductTabs current="prices" />
+  {doneMsg && <p class="notice ok" role="status">{doneMsg}</p>}
+  {error && <p class="notice warn" role="alert">{error}</p>}
+
+  <form method="post">
+    {MATERIALS_ALL.filter((m) => all.some((r) => r.material === m)).map((m) => (
+      <section class="daygroup">
+        <div class="dayhead"><h2>{m}</h2><span class="hint">£ per m², supply only · empty means "price coming soon"</span></div>
+        <div class="plist">
+          {all.filter((r) => r.material === m).map((r) => (
+            <div class="prow" style="grid-template-columns:minmax(0,1fr) auto" data-hidden={r.active ? undefined : ""}>
+              <span>
+                <a class="name" href={`/admin/products/${r.id}/`} style="color:inherit">{r.name}</a>
+                <span class="line" style="display:block">{[r.brand, r.category].filter(Boolean).join(" · ") || r.spec}</span>
+              </span>
+              <span class="inlineform" style="flex-wrap:nowrap; align-items:center">
+                <label class="checkrow" title="Show the price as from £…" style="white-space:nowrap"><input type="checkbox" name={`from_${r.id}`} checked={r.price_from} /> from</label>
+                <label class="visually-hidden" for={`p_${r.id}`}>{r.name} price</label>
+                <input id={`p_${r.id}`} name={`price_${r.id}`} type="number" step="0.01" min="0.01" inputmode="decimal" value={r.price ?? ""}
+                  style="width:110px; border:1px solid var(--line-strong); border-radius:var(--r-s); padding:8px 10px; background:var(--ground); color:var(--ink); font:inherit; font-family:'DM Mono',monospace" />
+                <label class="checkrow" title="Show it on the website" style="white-space:nowrap"><input type="checkbox" name={`active_${r.id}`} checked={r.active} /> on site</label>
+              </span>
+            </div>
+          ))}
+        </div>
+      </section>
+    ))}
+    <div class="savebar">
+      <span class="hint">Only the ranges you changed are saved.</span>
+      <button class="btn yellow sm" type="submit">Save prices</button>
+    </div>
+  </form>
+</Admin>

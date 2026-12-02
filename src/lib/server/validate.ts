@@ -5,7 +5,7 @@
  * validation is a courtesy; this is the one that counts.
  */
 
-import { isBookableDate, isBookableSlot } from "../dates.ts";
+import { DEFAULT_RULES, isBookableDate, isBookableSlot, type DiaryRules } from "../dates.ts";
 import type { RoomInput } from "../pricing.ts";
 
 export interface BookingPayload {
@@ -36,6 +36,7 @@ const str = (v: unknown) => (typeof v === "string" ? v.trim() : "");
 export function validateBooking(
   raw: Record<string, unknown>,
   now: Date = new Date(),
+  rules: DiaryRules = DEFAULT_RULES,
 ): { ok: true; value: BookingPayload } | { ok: false } & Invalid {
   const name = str(raw.name);
   const phone = str(raw.phone);
@@ -88,12 +89,12 @@ export function validateBooking(
       field: "bEst",
     };
   }
-  if (!isBookableDate(date, now)) {
+  if (!isBookableDate(date, now, rules)) {
     return { ok: false, error: "Please choose a date and a time window." };
   }
-  // Sunday has no Late window because the shop shuts at 4pm, and the
-  // server is where that is actually enforced.
-  if (!isBookableSlot(date, slot, now)) {
+  // Sunday has no Late window because the shop shuts at 4pm, a holiday
+  // has none at all, and the server is where that is actually enforced.
+  if (!isBookableSlot(date, slot, now, rules)) {
     return { ok: false, error: "We can't do that time on that day. Please pick another window." };
   }
   if (consent !== "yes" && consent !== "on" && consent !== "true") {

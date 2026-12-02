@@ -1,12 +1,17 @@
 ---
 import { TICKER } from "../data/business.ts";
+import { getSettings } from "../lib/server/catalogue.ts";
+import { hoursLine } from "../lib/hours.ts";
+
+const hours = hoursLine((await getSettings()).week);
+const items = TICKER.map((t) => (t === "{hours}" ? hours : t));
 // The list is duplicated so a translateX(-50%) loop is seamless.
 // aria-hidden: every fact here appears as real text elsewhere.
 ---
 
 <div class="ticker" aria-hidden="true">
   <div class="track">
-    <ul>{TICKER.map((t) => <li>{t}</li>)}</ul>
-    <ul>{TICKER.map((t) => <li>{t}</li>)}</ul>
+    <ul>{items.map((t) => <li>{t}</li>)}</ul>
+    <ul>{items.map((t) => <li>{t}</li>)}</ul>
   </div>
 </div>

@@ -450,3 +450,10 @@ footer.site .fine{
     radial-gradient(ellipse 80% 40% at 50% 50%, rgba(21,18,12,.94) 0%, rgba(21,18,12,.78) 55%, rgba(21,18,12,0) 100%),
     linear-gradient(to bottom, var(--slab) 0, rgba(21,18,12,0) 16%, rgba(21,18,12,0) 84%, var(--slab) 100%)}
 }
+
+/* ============ holiday notice ============
+   Above the header, only while a holiday is near. Ink on yellow, the
+   same in both themes, the way the yellow always is. */
+.holidaybar{background:var(--yellow); color:#15120C; border-bottom:2px solid #15120C}
+.holidaybar .wrap{padding-block:9px; display:grid; gap:2px}
+.holidaybar p{margin:0; font-size:.88rem; font-weight:700; line-height:1.45; text-align:center}

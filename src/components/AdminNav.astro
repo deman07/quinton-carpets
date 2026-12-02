@@ -1,28 +1,73 @@
 ---
-// The bar across the top of every diary page: where you are, who you
-// are, and the way out (Cloudflare's sign-out, see lib/server/auth.ts).
-import { SIGN_OUT_URL } from "../lib/server/auth.ts";
+// The bar across the top of every diary page. The owner gets the whole
+// admin: bookings, quotes, products, opening hours, staff and emails.
+// Everybody else gets their portal: the jobs they can see, a way to
+// put a booking in (if they're allowed), and their own account. The
+// way out is Cloudflare's sign-out (see lib/server/auth.ts).
+import { SIGN_OUT_URL, canBook, isOwner } from "../lib/server/auth.ts";
+import { db } from "../lib/server/db.ts";
+import type { NavKey } from "../lib/admin.ts";
+
+export type { NavKey };
 
 interface Props {
-  current: "diary" | "staff" | "emails";
+  current: NavKey;
 }
 const { current } = Astro.props;
 const staff = Astro.locals.staff!;
-const links = [
-  { key: "diary", href: "/admin/", label: "Diary" },
-  { key: "staff", href: "/admin/staff/", label: staff.role === "owner" ? "Staff" : "My account" },
-  { key: "emails", href: "/admin/emails/", label: "Emails" },
-] as const;
+const owner = isOwner(staff);
+
+// The number on the Quotes tab: what is waiting for the owner. For
+// staff, the number of their own quotes sent back to them.
+let waiting = 0;
+try {
+  const row = owner
+    ? await db.prepare(`SELECT count(*)::int AS n FROM quotes WHERE status = 'submitted'`).first<{ n: number }>()
+    : await db
+        .prepare(`SELECT count(*)::int AS n FROM quotes WHERE status = 'returned' AND author_id = ?1`)
+        .bind(staff.id)
+        .first<{ n: number }>();
+  waiting = Number(row?.n ?? 0);
+} catch {
+  /* the badge is a nicety; the page still renders */
+}
+
+type Link = { key: NavKey; href: string; label: string; badge?: number };
+const links: Link[] = owner
+  ? [
+      { key: "bookings", href: "/admin/", label: "Bookings" },
+      { key: "quotes", href: "/admin/quotes/", label: "Quotes", badge: waiting },
+      { key: "products", href: "/admin/products/", label: "Products" },
+      { key: "hours", href: "/admin/hours/", label: "Opening hours" },
+      { key: "staff", href: "/admin/staff/", label: "Staff" },
+      { key: "emails", href: "/admin/emails/", label: "Emails" },
+    ]
+  : [
+      { key: "bookings", href: "/admin/", label: "My jobs" },
+      { key: "quotes", href: "/admin/quotes/", label: "My quotes", badge: waiting },
+      ...(canBook(staff) ? [{ key: "new" as const, href: "/admin/bookings/new/", label: "Add a booking" }] : []),
+      { key: "account", href: "/admin/staff/", label: "My account" },
+    ];
 ---
 
-<nav class="adminnav" aria-label="Diary">
-  <div class="links">
+<header class="adminbar">
+  <div class="adminbar-in">
+    <a class="adminbrand" href="/admin/" aria-label="Diary home">
+      <span class="dot" aria-hidden="true"></span>
+      <span>Quinton Carpets</span>
+      <span class="hint">{owner ? "Admin" : "Staff"}</span>
+    </a>
+    <div class="who">
+      <span class="hint">{staff.name}</span>
+      <a class="btn ghost sm" href={SIGN_OUT_URL}>Sign out</a>
+    </div>
+  </div>
+  <nav class="admintabs" aria-label="Diary">
     {links.map((l) => (
-      <a class="chip" href={l.href} aria-current={current === l.key ? "page" : undefined}>{l.label}</a>
+      <a href={l.href} aria-current={current === l.key ? "page" : undefined}>
+        {l.label}
+        {l.badge ? <span class="badge" aria-label={`${l.badge} waiting`}>{l.badge}</span> : null}
+      </a>
     ))}
-  </div>
-  <div class="who">
-    <span class="hint">{staff.name}</span>
-    <a class="btn ghost sm" href={SIGN_OUT_URL}>Sign out</a>
-  </div>
-</nav>
+  </nav>
+</header>

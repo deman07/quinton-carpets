@@ -1,7 +1,10 @@
 ---
 import { BUSINESS } from "../data/business.ts";
 import Logo from "./Logo.astro";
+import { getSettings } from "../lib/server/catalogue.ts";
+import { hoursLine } from "../lib/hours.ts";
 const year = new Date().getFullYear();
+const hours = hoursLine((await getSettings()).week);
 ---
 
 <footer class="site">
@@ -43,7 +46,7 @@ const year = new Date().getFullYear();
           <li><a href={BUSINESS.phoneHref}>{BUSINESS.phone}</a></li>
           <li><a href={BUSINESS.mobileHref}>{BUSINESS.mobile}</a></li>
           <li><a href={`mailto:${BUSINESS.email}`}>{BUSINESS.email}</a></li>
-          <li style="color:var(--slab-muted)">Mon–Sat 10–6 · Sun 10–4</li>
+          <li style="color:var(--slab-muted)">{hours}</li>
         </ul>
       </div>
     </div>
