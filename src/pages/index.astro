@@ -3,7 +3,8 @@ import Base from "../layouts/Base.astro";
 import Hero from "../components/Hero.astro";
 import Ticker from "../components/Ticker.astro";
 import WorkGallery from "../components/WorkGallery.astro";
-import { getSettings } from "../lib/server/catalogue.ts";
+import { getImage } from "astro:assets";
+import { getSettings, getRanges } from "../lib/server/catalogue.ts";
 import { QUOTES } from "../data/quotes.ts";
 
 // Reviews that came with photos are the ones to show. Until any are
@@ -23,6 +24,17 @@ import { BUSINESS, SUPPLIERS } from "../data/business.ts";
 export const prerender = false;
 
 const settings = await getSettings();
+
+// The corridor at the foot of the page (scripts/endless.ts): the carpet
+// ranges' photos line both walls, flying towards you. They are made
+// small here.
+const carpets = (await getRanges()).filter((r) => r.material === "Carpet");
+const wallPhotos = await Promise.all(
+  carpets
+    .filter((r) => r.photo)
+    .slice(0, 12)
+    .map(async (r) => (await getImage({ src: r.photo!, width: 360, height: 360, format: "webp", quality: 70 })).src),
+);
 
 // The work gallery. Stock photographs of carpeted homes, in public/work/,
 // until the shop's own job photos are in: five from Unsplash (Unsplash
@@ -237,7 +249,31 @@ const STEPS = [
     </div>
   </div>
 
+  <!-- the endless corridor: carpets flying past on both walls -->
+  <section class="endless" aria-labelledby="endless-title" data-endless>
+    <div class="endless-stage" aria-hidden="true">
+      <div class="endless-world">
+        {wallPhotos.map((src) => (
+          <div class="endless-tile wall"><img src={src} alt="" width="360" height="360" loading="lazy" decoding="async" /></div>
+        ))}
+      </div>
+      <div class="endless-fog"></div>
+    </div>
+    <div class="endless-copy">
+      <p class="eyebrow">In the shop on Hagley Road West</p>
+      <h2 id="endless-title">Hundreds of samples, one walk away.</h2>
+      <p class="lede">
+        See and feel every range in person, then book a free measure and our own fitters do the rest.
+      </p>
+      <div class="endless-actions">
+        <a class="btn yellow" href="/ranges/">Browse the ranges</a>
+        <a class="btn ghost" href="/book/">Book a free measure</a>
+      </div>
+    </div>
+  </section>
+
   <script>
     import "../scripts/reviews.ts";
+    import "../scripts/endless.ts";
   </script>
 </Base>
