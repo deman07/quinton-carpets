@@ -42,6 +42,18 @@ describe("the Cloudflare Access sign-in", () => {
     expect(await accessEmail(await sign({ email: "a@b.co" }, { key: otherPriv }), keys, TEAM, AUD)).toBeNull();
   });
 
+  it("lets in a token Cloudflare has only just issued, when the clocks differ by a few seconds", async () => {
+    const fresh = await new SignJWT({ email: "a@b.co" })
+      .setProtectedHeader({ alg: "RS256", kid: "k1" })
+      .setIssuer(`https://${TEAM}`)
+      .setAudience(AUD)
+      .setNotBefore("5s")
+      .setIssuedAt(Math.floor(Date.now() / 1000) + 5)
+      .setExpirationTime("1h")
+      .sign(priv);
+    expect(await accessEmail(fresh, keys, TEAM, AUD)).toBe("a@b.co");
+  });
+
   it("refuses expired tokens, garbage, and tokens with no email", async () => {
     expect(await accessEmail(await sign({ email: "a@b.co" }, { exp: "-1m" }), keys, TEAM, AUD)).toBeNull();
     expect(await accessEmail("not.a.jwt", keys, TEAM, AUD)).toBeNull();

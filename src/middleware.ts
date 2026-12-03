@@ -30,7 +30,7 @@
  */
 
 import { defineMiddleware } from "astro:middleware";
-import { signedInEmail, staffByEmail, SIGN_OUT_URL } from "./lib/server/auth.ts";
+import { signedInEmail, staffByEmail, SignInCheckFailed, SIGN_OUT_URL } from "./lib/server/auth.ts";
 
 const SHARED = "public, max-age=0, s-maxage=60, stale-while-revalidate=86400";
 
@@ -107,6 +107,19 @@ function refusedPage(email: string | null, ownerOnly = false): Response {
   });
 }
 
+/**
+ * When the sign-in couldn't be checked (the database or Cloudflare had
+ * a moment), the page says so and tries again by itself a few seconds
+ * later. It never says "no access" to somebody who has it.
+ */
+function busyPage(): Response {
+  const html = `<!doctype html><html lang="en-GB"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><meta http-equiv="refresh" content="3"><title>One moment , Quinton Carpets diary</title></head><body style="font:16px/1.5 system-ui,sans-serif;max-width:34rem;margin:12vh auto;padding:0 20px;color:#1d1d1b"><h1 style="font-size:1.4rem">One moment…</h1><p>We couldn't check your sign-in just then. This page will try again by itself in a few seconds.</p><p><a href="">Try now</a></p></body></html>`;
+  return new Response(html, {
+    status: 503,
+    headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "retry-after": "3" },
+  });
+}
+
 /** www.quintoncarpets.com is the one address; the bare domain sends people there. */
 const CANONICAL = new URL(import.meta.env.SITE);
 const BARE = CANONICAL.hostname.replace(/^www\./, "");
@@ -170,9 +183,24 @@ async function handle(
       }
     }
 
-    const email = await signedInEmail(context.request);
-    const staff = email ? await staffByEmail(email) : null;
+    let email: string | null;
+    let staff: Awaited<ReturnType<typeof staffByEmail>>;
+    try {
+      email = await signedInEmail(context.request);
+      staff = email ? await staffByEmail(email) : null;
+    } catch (err) {
+      if (!(err instanceof SignInCheckFailed)) throw err;
+      console.error("sign-in check failed:", err.message);
+      if (isApi) {
+        return new Response(JSON.stringify({ error: "The diary is busy for a moment. Try again.", retry: true }), {
+          status: 503,
+          headers: { "content-type": "application/json; charset=utf-8", "retry-after": "2", ...noStore },
+        });
+      }
+      return busyPage();
+    }
     if (!staff) {
+      if (email) console.warn("refused a sign-in not on the staff list:", email);
       if (isApi) {
         return new Response(JSON.stringify({ error: "Please sign in again." }), {
           status: 401,

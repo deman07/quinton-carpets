@@ -24,9 +24,12 @@ export function envVar(name: string): string | undefined {
 let client: postgres.Sql | null = null;
 
 /**
- * One lazily-made client per warm instance. Supabase's pooler is what
- * actually manages concurrency, so a serverless invocation needs a
- * single connection, not a pool of its own.
+ * One lazily-made client for the running server, holding a few
+ * connections. The site is one long-lived Node server on Railway that
+ * answers many requests at once (a single diary page reads several
+ * tables together), so one connection made every request queue behind
+ * every other, and one stalled query held up the lot. Supabase's
+ * pooler shares these few out among its own.
  */
 function sql(): postgres.Sql {
   if (client) return client;
@@ -43,11 +46,12 @@ function sql(): postgres.Sql {
     // prepared statement alive between queries. Without this, every
     // second request fails with "prepared statement already exists".
     prepare: false,
-    // One per serverless instance; the long-lived dev server serves a
-    // whole browser's worth of requests at once, so it gets a few.
-    max: import.meta.env.DEV ? 4 : 1,
+    max: import.meta.env.DEV ? 4 : 6,
+    // Closed after 20 idle seconds, before anything between here and
+    // the pooler quietly drops it, and renewed every ten minutes.
     idle_timeout: 20,
-    connect_timeout: 15,
+    max_lifetime: 600,
+    connect_timeout: 10,
   });
   return client;
 }
@@ -58,23 +62,50 @@ const QUERY_TIMEOUT_MS = 12_000;
 /**
  * A connection the pooler has silently dropped never answers, and
  * every request queued behind it would wait forever , the site just
- * stops loading. So a query that runs too long fails, the client is
- * thrown away, and the next request connects afresh.
+ * stops loading. So a query that runs too long fails, and the next
+ * request gets a fresh client. The old one is closed gently: the
+ * other queries on it get a few seconds to finish, rather than all
+ * being cut off at once (which signed staff out of the diary).
  */
-async function guard<T>(work: (s: postgres.Sql) => Promise<T>): Promise<T> {
+async function guard<T>(work: (s: postgres.Sql) => Promise<T>, ms = QUERY_TIMEOUT_MS): Promise<T> {
   const s = sql();
   let timer: ReturnType<typeof setTimeout> | undefined;
   const timeout = new Promise<never>((_, reject) => {
     timer = setTimeout(() => {
       if (client === s) client = null;
-      void s.end({ timeout: 0 }).catch(() => {});
-      reject(new Error(`Database did not answer within ${QUERY_TIMEOUT_MS / 1000}s`));
-    }, QUERY_TIMEOUT_MS);
+      void s.end({ timeout: 8 }).catch(() => {});
+      reject(new Error(`Database did not answer within ${ms / 1000}s`));
+    }, ms);
   });
   try {
     return await Promise.race([work(s), timeout]);
   } finally {
     clearTimeout(timer);
+  }
+}
+
+/** A dropped or stalled connection, as opposed to something wrong with the query. */
+export function isConnectionError(err: unknown): boolean {
+  const e = err as { code?: string; message?: string } | null;
+  return /CONNECTION_|ECONNRESET|ECONNREFUSED|ETIMEDOUT|EPIPE|did not answer|terminat|Connection terminated/i.test(
+    `${e?.code ?? ""} ${e?.message ?? String(err)}`,
+  );
+}
+
+/**
+ * Runs a read, and if the connection under it dropped, runs it once
+ * more on a fresh one. Only for reads: a write that failed this way
+ * may already have happened.
+ */
+export async function readTwice<T>(read: () => Promise<T>): Promise<T> {
+  try {
+    return await read();
+  } catch (err) {
+    if (!isConnectionError(err)) throw err;
+    const old = client;
+    client = null;
+    void old?.end({ timeout: 8 }).catch(() => {});
+    return read();
   }
 }
 

@@ -15,7 +15,13 @@ export async function upload(file: File, kind: "square" | "wide" | "share", labe
   body.set("file", file);
   body.set("kind", kind);
   body.set("label", label);
-  const res = await fetch("/api/admin/upload", { method: "POST", body, headers: { accept: "application/json" } });
+  const post = () => fetch("/api/admin/upload", { method: "POST", body, headers: { accept: "application/json" } });
+  let res = await post();
+  // The sign-in couldn't be checked for a moment: nothing was saved, so try once more.
+  if (res.status === 503) {
+    await new Promise((r) => setTimeout(r, 1500));
+    res = await post();
+  }
   if (res.status === 401) {
     location.reload();
     throw new Error("Please sign in again.");

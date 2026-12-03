@@ -18,7 +18,7 @@
  */
 import Admin from "../../layouts/Admin.astro";
 import { db } from "../../lib/server/db.ts";
-import { newToken, normaliseEmail, usernameFor, isOwner, EMAIL_RE, type Access, type Role } from "../../lib/server/auth.ts";
+import { forgetStaff, newToken, normaliseEmail, usernameFor, isOwner, EMAIL_RE, type Access, type Role } from "../../lib/server/auth.ts";
 import { accessSyncConfigured, syncAccessList, type Synced } from "../../lib/server/cloudflare.ts";
 import { initials, stamp } from "../../lib/admin.ts";
 import { todayISO } from "../../lib/dates.ts";
@@ -41,7 +41,11 @@ type Member = {
 };
 
 let error = "";
-const done = (msg: string) => Astro.redirect(`/admin/staff/?done=${encodeURIComponent(msg)}`, 303);
+/** After any change: who is who is read afresh from the next request on. */
+const done = (msg: string) => {
+  forgetStaff();
+  return Astro.redirect(`/admin/staff/?done=${encodeURIComponent(msg)}`, 303);
+};
 
 /** What to say about the sign-in list after a change to who can sign in. */
 const signIn = (r: Synced, email?: string | null) =>

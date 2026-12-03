@@ -20,7 +20,7 @@
 
 import { createRemoteJWKSet, jwtVerify, type JWTVerifyGetKey } from "jose";
 import { randomBytes } from "node:crypto";
-import { db, envVar } from "./db.ts";
+import { db, envVar, readTwice } from "./db.ts";
 
 export type Role = "owner" | "staff";
 /** Which bookings a member of staff sees: every one, or only those given to them. */
@@ -74,16 +74,31 @@ export async function accessEmail(
       issuer: `https://${team}`,
       audience: aud,
       algorithms: ["RS256"],
+      // A token Cloudflare has only just issued can read as "not valid
+      // yet" when this server's clock is a moment behind Cloudflare's,
+      // which turned people away straight after they signed in.
+      clockTolerance: 30,
     });
     return typeof payload.email === "string" && payload.email ? normaliseEmail(payload.email) : null;
-  } catch {
+  } catch (err) {
+    // Not being able to fetch Cloudflare's keys is not a bad token: the
+    // caller shows "one moment" and tries again, rather than telling a
+    // signed-in member of staff they can't come in.
+    const code = (err as { code?: string }).code ?? "";
+    if (code === "ERR_JWKS_TIMEOUT" || code === "ERR_JWKS_NO_MATCHING_KEY" || err instanceof TypeError) {
+      throw new SignInCheckFailed(`Cloudflare's keys: ${code || (err as Error).message}`);
+    }
+    console.warn("Cloudflare Access token refused:", code || (err as Error).message);
     return null;
   }
 }
 
+/** The sign-in couldn't be checked just now (Cloudflare or the database). Not the same as "no". */
+export class SignInCheckFailed extends Error {}
+
 let cloudflareKeys: JWTVerifyGetKey | null = null;
 
-/** Who Cloudflare says is signed in, or null. */
+/** Who Cloudflare says is signed in, or null. Throws SignInCheckFailed if it can't tell. */
 export async function signedInEmail(request: Request): Promise<string | null> {
   if (import.meta.env.DEV) {
     const dev = envVar("DEV_ADMIN_EMAIL");
@@ -93,24 +108,57 @@ export async function signedInEmail(request: Request): Promise<string | null> {
   const aud = envVar("CF_ACCESS_AUD");
   const token = request.headers.get("cf-access-jwt-assertion");
   if (!team || !aud || !token) return null;
-  cloudflareKeys ??= createRemoteJWKSet(new URL(`https://${team}/cdn-cgi/access/certs`));
-  return accessEmail(token, cloudflareKeys, team, aud);
+  cloudflareKeys ??= createRemoteJWKSet(new URL(`https://${team}/cdn-cgi/access/certs`), {
+    timeoutDuration: 8000,
+    cooldownDuration: 5000,
+  });
+  try {
+    return await accessEmail(token, cloudflareKeys, team, aud);
+  } catch (err) {
+    if (!(err instanceof SignInCheckFailed)) throw err;
+    // Once more: the keys may have just been rotated, or the fetch was slow.
+    await new Promise((r) => setTimeout(r, 600));
+    return accessEmail(token, cloudflareKeys, team, aud);
+  }
 }
 
-/** The active member of staff with this email, or null. */
+const STAFF_CACHE_MS = 60_000;
+const staffCache = new Map<string, { staff: Staff | null; at: number }>();
+
+/**
+ * Forgets who is who, so a change on the Staff page (somebody added,
+ * switched off, given different access) counts from the next request.
+ */
+export const forgetStaff = () => staffCache.clear();
+
+/**
+ * The active member of staff with this email, or null if there isn't
+ * one. Kept for a minute, so every request in the diary doesn't wait on
+ * the database. If the database can't be reached it throws
+ * SignInCheckFailed, unless there's a recent answer to fall back on: a
+ * database having a bad moment must never tell staff they have no access.
+ */
 export async function staffByEmail(email: string): Promise<Staff | null> {
+  const key = normaliseEmail(email);
+  const hit = staffCache.get(key);
+  if (hit && Date.now() - hit.at < STAFF_CACHE_MS) return hit.staff;
   try {
-    return await db
-      .prepare(
-        `SELECT id, username, name, email, role, calendar_token,
-                coalesce(access, 'all') AS access, coalesce(can_book, true) AS can_book
-           FROM staff WHERE lower(email) = ?1 AND active`,
-      )
-      .bind(normaliseEmail(email))
-      .first<Staff>();
+    const staff = await readTwice(() =>
+      db
+        .prepare(
+          `SELECT id, username, name, email, role, calendar_token,
+                  coalesce(access, 'all') AS access, coalesce(can_book, true) AS can_book
+             FROM staff WHERE lower(email) = ?1 AND active`,
+        )
+        .bind(key)
+        .first<Staff>(),
+    );
+    staffCache.set(key, { staff, at: Date.now() });
+    return staff;
   } catch (err) {
     console.error("staff lookup failed", err);
-    return null;
+    if (hit && Date.now() - hit.at < 10 * STAFF_CACHE_MS) return hit.staff;
+    throw new SignInCheckFailed("staff lookup failed");
   }
 }
 

@@ -6,13 +6,23 @@
 
 export type Reply = { ok?: boolean; message?: string; error?: string; field?: string; [k: string]: unknown };
 
-/** POSTs JSON to the diary's API. Throws with the server's own words when it says no. */
+/**
+ * POSTs JSON to the diary's API. Throws with the server's own words when
+ * it says no. If the sign-in couldn't be checked for a moment (503), the
+ * change was never made, so it tries again once after a short pause.
+ */
 export async function send(url: string, body: unknown): Promise<Reply> {
-  const res = await fetch(url, {
-    method: "POST",
-    headers: { "content-type": "application/json", accept: "application/json" },
-    body: JSON.stringify(body),
-  });
+  const post = () =>
+    fetch(url, {
+      method: "POST",
+      headers: { "content-type": "application/json", accept: "application/json" },
+      body: JSON.stringify(body),
+    });
+  let res = await post();
+  if (res.status === 503) {
+    await new Promise((r) => setTimeout(r, 1500));
+    res = await post();
+  }
   // Cloudflare's sign-in has run out: a reload takes them through it again.
   if (res.status === 401) {
     location.reload();
