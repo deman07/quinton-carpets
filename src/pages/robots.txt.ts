@@ -22,6 +22,7 @@ export const GET: APIRoute = async () => {
         "Disallow: /admin/",
         "Disallow: /booking/",
         "Disallow: /api/",
+        "Disallow: /cdn-cgi/",
         "",
         `Sitemap: ${siteUrl}/sitemap.xml`,
         "",

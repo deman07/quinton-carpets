@@ -6,15 +6,30 @@ import { getRanges, getSettings } from "../../lib/server/catalogue.ts";
 import { money } from "../../lib/pricing.ts";
 import { PRICE_TBC } from "../../lib/ranges.ts";
 import { BUSINESS } from "../../data/business.ts";
+import { db } from "../../lib/server/db.ts";
 
 // One page per range, straight from the ranges table, so a range the
-// shop adds in Supabase gets its own page without a deploy. A hidden
-// or unknown range is a real 404.
+// shop adds in the admin gets its own page without a deploy.
+//
+// A range that has been hidden or taken away sends people (and Google,
+// which may have it from before) on to the ranges, rather than a dead
+// end: permanently, to its own material where it still exists.
 export const prerender = false;
 
 const [ranges, settings] = await Promise.all([getRanges(), getSettings()]);
 const r = ranges.find((x) => x.id === Astro.params.id);
-if (!r) return Astro.rewrite("/404");
+if (!r) {
+  const id = String(Astro.params.id ?? "");
+  let material: string | null = null;
+  if (/^[a-z0-9-]{1,80}$/.test(id)) {
+    try {
+      material = (await db.prepare(`SELECT material FROM ranges WHERE id = ?1`).bind(id).first<{ material: string }>())?.material ?? null;
+    } catch {
+      /* the plain list is fine */
+    }
+  }
+  return Astro.redirect(material ? `/ranges/?material=${encodeURIComponent(material)}` : "/ranges/", 301);
+}
 
 const priced = r.price !== null;
 const price = r.price === null ? PRICE_TBC : `${r.priceFrom ? "From " : ""}${money(r.price)}`;
@@ -34,28 +49,44 @@ const hasSwatches = swatches.length > 0;
 const title = `${r.name} , ${maker}${r.material.toLowerCase()} at Quinton Carpets, Birmingham`;
 const description = `${r.name}${r.brand ? ` by ${r.brand}` : ""}: ${r.spec}, ${r.grade.toLowerCase()}.${priced ? ` ${price}/m² supply only.` : ""} See it in our Quinton shop, or get an instant estimate.`;
 
-const schema = {
-  "@context": "https://schema.org",
-  "@type": "Product",
-  name: r.name,
-  url: `${settings.siteUrl}/ranges/${r.id}/`,
-  ...(r.photo ? { image: new URL(r.photo, `${settings.siteUrl}/`).toString() } : {}),
-  ...(r.brand ? { brand: { "@type": "Brand", name: r.brand } } : {}),
-  description: r.body || `${r.spec}. ${r.grade}.`,
-  category: r.material,
-  ...(r.price !== null
+// Product structured data, for Google's product results. Google wants a
+// price (an offer) and a photo on every product; a range with no price
+// yet, or no photo of any kind, publishes none rather than a product
+// Google reports as broken. A shade's swatch stands in for a missing
+// main photo. (No review or rating data: see README, it must never be
+// added until it comes from verifiable reviews.)
+const photo = r.photo ?? r.colourPhotos.find((p) => p.trim()) ?? null;
+const absolute = (src: string) => new URL(src, `${settings.siteUrl}/`).toString();
+const schema =
+  r.price !== null && photo
     ? {
+        "@context": "https://schema.org",
+        "@type": "Product",
+        name: r.name,
+        url: `${settings.siteUrl}/ranges/${r.id}/`,
+        image: [absolute(photo), ...swatches.slice(0, 4).map((s) => absolute(s.photo))].filter(
+          (x, i, all) => all.indexOf(x) === i,
+        ),
+        ...(r.brand ? { brand: { "@type": "Brand", name: r.brand } } : {}),
+        description: r.body || `${r.spec}. ${r.grade}.`,
+        category: r.material,
         offers: {
           "@type": "Offer",
+          url: `${settings.siteUrl}/ranges/${r.id}/`,
           price: r.price.toFixed(2),
           priceCurrency: "GBP",
-          unitText: "square metre",
+          priceSpecification: {
+            "@type": "UnitPriceSpecification",
+            price: r.price.toFixed(2),
+            priceCurrency: "GBP",
+            unitCode: "MTK",
+            unitText: "square metre",
+          },
           availability: "https://schema.org/InStoreOnly",
           seller: { "@id": `${settings.siteUrl}/#shop` },
         },
       }
-    : {}),
-};
+    : undefined;
 ---
 
 <Base title={title} description={description} schema={schema} canonicalPath={`/ranges/${r.id}/`}>

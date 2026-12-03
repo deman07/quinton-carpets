@@ -145,14 +145,40 @@ const OLD_PAGES: Record<string, string> = {
   "/testimonials/": "/#reviews",
   "/hello-world/": "/",
   "/category/uncategorized/": "/",
+  "/sample-page/": "/",
+  "/home/": "/",
+  "/about/": "/",
+  "/about-us/": "/",
+  "/contact-us/": "/visit/",
+  "/gallery/": "/",
+  "/shop/": "/ranges/",
+  "/flooring-range/": "/ranges/",
+  "/flooring-service/": "/estimate/",
 };
+
+/**
+ * The rest of what a WordPress site leaves in search engines' memory:
+ * its feeds, archive pages and sitemaps. Each goes to the nearest page
+ * here rather than a "not found". Its login and admin addresses are left
+ * as not found: only robots ask for those.
+ */
+const OLD_PATTERNS: Array<[RegExp, string]> = [
+  [/^\/(?:wp-sitemap[\w-]*|sitemap_index|(?:page|post|category|product|portfolio)-sitemap\d*)\.xml$/, "/sitemap.xml"],
+  [/^\/(?:[\w-]+\/)*feed(?:\/(?:rss2?|atom|rdf))?\/?$/, "/"],
+  [/^\/(?:page\/\d+|author\/[\w-]+|tag\/[\w-]+|category\/[\w/-]+|\d{4}(?:\/\d{2}){0,2}(?:\/[\w-]+)?)\/?$/, "/"],
+  [/^\/(?:portfolio|products?|flooring)\/[\w/-]*$/, "/ranges/"],
+  [/^\/services?\/[\w/-]*$/, "/estimate/"],
+];
+
+const oldPage = (path: string): string | undefined =>
+  OLD_PAGES[path.endsWith("/") ? path : `${path}/`] ?? OLD_PATTERNS.find(([re]) => re.test(path))?.[1];
 
 export const onRequest = defineMiddleware(async (context, next) => {
   const { url, request } = context;
   const readOnly = request.method === "GET" || request.method === "HEAD";
 
   if (readOnly) {
-    const old = OLD_PAGES[url.pathname.endsWith("/") ? url.pathname : `${url.pathname}/`];
+    const old = oldPage(url.pathname);
     const bare = url.hostname === BARE;
     if (old || bare) {
       const to = new URL(old ?? `${url.pathname}${url.search}`, bare ? CANONICAL.origin : url.origin);
