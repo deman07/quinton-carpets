@@ -71,3 +71,16 @@ const links: Link[] = owner
     ))}
   </nav>
 </header>
+
+<script>
+  // Keep the current tab in view, and fade the edge while there are more
+  // tabs off to the right.
+  const tabs = document.querySelector<HTMLElement>(".admintabs");
+  if (tabs) {
+    tabs.querySelector<HTMLElement>('[aria-current="page"]')?.scrollIntoView({ block: "nearest", inline: "center" });
+    const edge = () => tabs.toggleAttribute("data-more", tabs.scrollLeft + tabs.clientWidth < tabs.scrollWidth - 4);
+    tabs.addEventListener("scroll", edge, { passive: true });
+    addEventListener("resize", edge);
+    edge();
+  }
+</script>

@@ -96,9 +96,10 @@ const date = /^\d{4}-\d{2}-\d{2}$/.test(Astro.url.searchParams.get("date") ?? ""
         <label class="checkrow"><input type="checkbox" name="notify" checked /> Email them a confirmation (if there's an email)</label>
       </section>
 
-      <div class="savebar">
-        <p class="msg" id="formmsg" role="status" aria-live="polite"></p>
+      <div class="formend">
+        <p class="readback" id="readback">Pick a date and a window above.</p>
         <button class="btn yellow" type="submit">Book it in</button>
+        <p class="msg" id="formmsg" role="status" aria-live="polite"></p>
       </div>
     </form>
   )}
@@ -108,8 +109,25 @@ const date = /^\d{4}-\d{2}-\d{2}$/.test(Astro.url.searchParams.get("date") ?? ""
 
     const form = document.querySelector<HTMLFormElement>("#newbooking");
     if (form) {
-      windowPicker(form.querySelector<HTMLElement>("[data-windows]")!, form.querySelector<HTMLInputElement>("#date")!);
+      const windows = form.querySelector<HTMLElement>("[data-windows]")!;
+      const dateInput = form.querySelector<HTMLInputElement>("#date")!;
+      windowPicker(windows, dateInput);
       const msg = form.querySelector("#formmsg");
+
+      // Says back what is about to go in the diary, next to the button.
+      const readback = form.querySelector<HTMLElement>("#readback")!;
+      const dayFmt = new Intl.DateTimeFormat("en-GB", { timeZone: "UTC", weekday: "long", day: "numeric", month: "long" });
+      const drawReadback = () => {
+        const date = dateInput.value;
+        const picked = windows.querySelector<HTMLInputElement>("input:checked");
+        const label = picked?.closest("label");
+        const when = label ? `${label.querySelector("b")?.textContent ?? ""} (${label.querySelector(".hint")?.textContent ?? ""})` : "";
+        const day = date ? dayFmt.format(new Date(`${date}T00:00:00Z`)) : "";
+        readback.textContent = day && when ? `${day}, ${when}` : day ? `${day}: now pick a window.` : "Pick a date and a window above.";
+      };
+      form.addEventListener("change", drawReadback);
+      windows.addEventListener("change", drawReadback);
+      drawReadback();
       form.addEventListener("submit", async (ev) => {
         ev.preventDefault();
         form.querySelectorAll(".field.bad").forEach((f) => f.classList.remove("bad"));

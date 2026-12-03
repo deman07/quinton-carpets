@@ -32,6 +32,13 @@
 }
 .admintabs a:hover{color:var(--ink)}
 .admintabs a[aria-current="page"]{color:var(--ink); border-bottom-color:var(--yellow-deep)}
+/* On a phone the tabs are tighter, and when they still don't fit the
+   row scrolls, with a fade at the edge to say there's more. */
+@media (max-width:560px){
+  .admintabs{padding:0 6px; gap:0}
+  .admintabs a{padding:10px 9px 11px; font-size:.88rem}
+  .admintabs[data-more]{-webkit-mask-image:linear-gradient(to right,#000 82%,transparent); mask-image:linear-gradient(to right,#000 82%,transparent)}
+}
 .badge{
   display:inline-grid; place-items:center; min-width:20px; height:20px; padding:0 6px; border-radius:99px;
   background:var(--yellow); color:#15120C; border:1px solid #15120C; font-family:"DM Mono",monospace; font-size:.7rem; font-weight:500;
@@ -188,7 +195,14 @@ details.fold > .foldbody{padding-top:10px}
 .windows b{font-size:.92rem}
 .windows .hint{font-size:.76rem}
 .windows label[data-state="full"]:not(:has(input:checked)), .windows label[data-state="closed"]:not(:has(input:checked)){border-style:dashed; color:var(--muted)}
-@media (max-width:420px){ .windows{grid-template-columns:1fr} }
+/* Three across even on a small phone, so the whole day is in view. */
+@media (max-width:420px){
+  .windows{gap:6px}
+  .windows label{padding:8px 8px}
+  .windows b{font-size:.86rem}
+  .windows .hint{font-size:.72rem}
+}
+@media (max-width:300px){ .windows{grid-template-columns:1fr} }
 
 /* ---- products ---- */
 .plist{display:grid; background:var(--ground); border:1px solid var(--line); border-radius:var(--r-m); overflow:hidden}
@@ -232,8 +246,10 @@ details.fold > .foldbody{padding-top:10px}
 .tokens span{display:inline-flex; gap:6px; align-items:center; background:var(--surface); border:1px solid var(--line); border-radius:99px; padding:4px 6px 4px 12px; font-size:.86rem}
 .tokens button{border:0; background:var(--surface-2); color:var(--ink); width:22px; height:22px; border-radius:99px; cursor:pointer; line-height:1}
 
-/* Save bar that stays in reach on a long form. */
-.savebar{position:sticky; bottom:0; z-index:30; display:flex; flex-wrap:wrap; gap:10px; align-items:center; justify-content:space-between; background:var(--ground); border:1px solid var(--line); border-radius:var(--r-m); padding:10px 14px; margin-top:16px; box-shadow:0 -8px 24px -18px rgba(21,18,12,.6)}
+/* Save bar that stays in reach on a long form, on a desk. On a phone it
+   sits at the end of the form instead: floating, it covered half the
+   screen and whatever was being typed into. */
+.savebar{position:static; bottom:0; z-index:30; display:flex; flex-wrap:wrap; gap:10px; align-items:center; justify-content:space-between; background:var(--ground); border:1px solid var(--line); border-radius:var(--r-m); padding:10px 14px; margin-top:16px; box-shadow:0 -8px 24px -18px rgba(21,18,12,.6)}
 
 /* ---- opening hours ---- */
 .week{display:grid; gap:0; background:var(--ground); border:1px solid var(--line); border-radius:var(--r-m); overflow:hidden}
@@ -328,9 +344,23 @@ details.fold > .foldbody{padding-top:10px}
 
 /* Printing a quotation: the sheet alone, on white. */
 .printonly{display:none}
+@media (min-width:761px){
+  .savebar{position:sticky}
+}
 @media print{
   .adminbody{background:#fff}
   .adminbar, .noprint, #quoteform, .savebar, .skip{display:none !important}
   .printonly{display:block}
   .adminwrap{padding:0; max-width:none !important}
+}
+
+/* The end of a short form: what is about to happen, then the button.
+   Not sticky, so it never covers the last thing on the form. */
+.formend{display:grid; grid-template-columns:minmax(0,1fr) auto; gap:6px 14px; align-items:center; padding:14px 16px; background:var(--ground); border:1px solid var(--line); border-radius:var(--r-m)}
+.formend .readback{font-weight:700; font-size:.95rem}
+.formend .msg{grid-column:1 / -1}
+.formend .msg:empty{display:none}
+@media (max-width:560px){
+  .formend{grid-template-columns:1fr}
+  .formend .btn{width:100%}
 }
