@@ -170,6 +170,9 @@ const OLD_PATTERNS: Array<[RegExp, string]> = [
   [/^\/services?\/[\w/-]*$/, "/estimate/"],
 ];
 
+/** Addresses that are never given a closing slash: files, the API, images, and the dev server's own. */
+const UNSLASHED = /\.[a-z0-9]+$|^\/(?:api|_image|_astro|_server-islands|cdn-cgi|media|@|src\/|node_modules)/i;
+
 const oldPage = (path: string): string | undefined =>
   OLD_PAGES[path.endsWith("/") ? path : `${path}/`] ?? OLD_PATTERNS.find(([re]) => re.test(path))?.[1];
 
@@ -180,8 +183,14 @@ export const onRequest = defineMiddleware(async (context, next) => {
   if (readOnly) {
     const old = oldPage(url.pathname);
     const bare = url.hostname === BARE;
-    if (old || bare) {
-      const to = new URL(old ?? `${url.pathname}${url.search}`, bare ? CANONICAL.origin : url.origin);
+    // A page asked for without its closing slash (/visit) is the same page
+    // as /visit/. Answering at both made Google see two copies, so the
+    // short one is sent to the full one. Files, the API and images keep
+    // their addresses as they are.
+    const slash = !old && !url.pathname.endsWith("/") && !UNSLASHED.test(url.pathname);
+    if (old || bare || slash) {
+      const path = old ?? `${url.pathname}${slash ? "/" : ""}${url.search}`;
+      const to = new URL(path, bare ? CANONICAL.origin : url.origin);
       return withHeaders(Response.redirect(to.href, 301), url.pathname);
     }
   }

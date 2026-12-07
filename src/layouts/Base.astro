@@ -40,7 +40,13 @@ const demo = process.env.DEMO_MODE === "1";
 // The live domain and the share picture are in the settings table.
 const settings = await getSettings();
 const SITE = new URL(`${settings.siteUrl}/`);
-const canonical = new URL(canonicalPath ?? Astro.url.pathname, SITE);
+// Always the address with its closing slash, the one the sitemap lists,
+// whichever spelling this request arrived on.
+const canonicalRaw = canonicalPath ?? Astro.url.pathname;
+const canonical = new URL(
+  canonicalRaw.endsWith("/") || /\.[a-z0-9]+$/i.test(canonicalRaw) ? canonicalRaw : `${canonicalRaw}/`,
+  SITE,
+);
 const ogImage = new URL(settings.ogImage, SITE);
 
 const localBusiness = {
