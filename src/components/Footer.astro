@@ -1,6 +1,7 @@
 ---
 import { BUSINESS } from "../data/business.ts";
 import Logo from "./Logo.astro";
+import FlowMindsCredit from "./FlowMindsCredit.astro";
 import { getSettings } from "../lib/server/catalogue.ts";
 import { hoursLine } from "../lib/hours.ts";
 const year = new Date().getFullYear();
@@ -57,7 +58,11 @@ const hours = hoursLine((await getSettings()).week);
         Prices shown are guide prices and are confirmed on the free measure.
         Payment is taken in the shop.
       </span>
-      <span>Developed with love by <a href="https://flowminds.co.uk/">FlowMinds</a></span>
+    </div>
+
+    <!-- Developer credit, centred on its own last row. -->
+    <div style="display:flex; justify-content:center; padding-top:22px">
+      <FlowMindsCredit textColor="var(--slab-ink)" />
     </div>
   </div>
 </footer>
